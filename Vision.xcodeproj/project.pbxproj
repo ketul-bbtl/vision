@@ -10,6 +10,7 @@
 		A10000000000000000000001 /* MWDATCore in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000001 /* MWDATCore */; };
 		A10000000000000000000002 /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000002 /* MWDATCamera */; };
 		A10000000000000000000003 /* MWDATMockDevice in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000003 /* MWDATMockDevice */; };
+		A10000000000000000000004 /* MediaPipeVoice in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000004 /* MediaPipeVoice */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -50,6 +51,7 @@
 				A10000000000000000000001 /* MWDATCore in Frameworks */,
 				A10000000000000000000002 /* MWDATCamera in Frameworks */,
 				A10000000000000000000003 /* MWDATMockDevice in Frameworks */,
+				A10000000000000000000004 /* MediaPipeVoice in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -114,6 +116,7 @@
 				A20000000000000000000001 /* MWDATCore */,
 				A20000000000000000000002 /* MWDATCamera */,
 				A20000000000000000000003 /* MWDATMockDevice */,
+				A20000000000000000000004 /* MediaPipeVoice */,
 			);
 			productName = Vision;
 			productReference = A40000000000000000000001 /* Vision.app */;
@@ -166,6 +169,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				AE0000000000000000000001 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */,
+				AE0000000000000000000002 /* XCLocalSwiftPackageReference "Packages/MediaPipeVoice" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A70000000000000000000002 /* Products */;
@@ -270,7 +274,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Config/Vision.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = ZCD8Y7YK53;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -280,11 +284,17 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.3;
+				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"-Xlinker",
+					"-w",
+				);
 				PRODUCT_BUNDLE_IDENTIFIER = in.brainbean.vision;
 				PRODUCT_MODULE_NAME = VisionApp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				TARGETED_DEVICE_FAMILY = 1;
+				TESSERA_HOST = tessera.brainbean.ai;
 			};
 			name = Debug;
 		};
@@ -294,7 +304,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Config/Vision.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 8;
 				DEVELOPMENT_TEAM = ZCD8Y7YK53;
 				EXCLUDED_SOURCE_FILE_NAMES = "SampleFeed.mp4 MWDATMockDevice.framework";
 				GENERATE_INFOPLIST_FILE = NO;
@@ -314,6 +324,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				TARGETED_DEVICE_FAMILY = 1;
+				TESSERA_HOST = tessera.brainbean.ai;
 			};
 			name = Release;
 		};
@@ -379,6 +390,13 @@
 		};
 /* End XCConfigurationList section */
 
+/* Begin XCLocalSwiftPackageReference section */
+		AE0000000000000000000002 /* XCLocalSwiftPackageReference "Packages/MediaPipeVoice" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/MediaPipeVoice;
+		};
+/* End XCLocalSwiftPackageReference section */
+
 /* Begin XCRemoteSwiftPackageReference section */
 		AE0000000000000000000001 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -405,6 +423,10 @@
 			isa = XCSwiftPackageProductDependency;
 			package = AE0000000000000000000001 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */;
 			productName = MWDATMockDevice;
+		};
+		A20000000000000000000004 /* MediaPipeVoice */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = MediaPipeVoice;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

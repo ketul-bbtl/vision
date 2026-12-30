@@ -1,0 +1,1018 @@
+openapi: 3.1.0
+info:
+    title: Tessera mobile API
+    version: 1.0.0
+    description: |
+        The API that the company's mobile app uses to sign app users in against their ERP,
+        store each user's own Claude API key, look up scanned barcodes and invoice numbers in the
+        user's ERP, and chat with Claude about the user's ERP data.
+
+        Every response is JSON, apart from the streamed answer of `POST /conversations/{id}/messages`,
+        which is a stream of server-sent events unless the request sends `"stream": false`.
+
+        Send `Accept: application/json` on every request. After signing in, send the token as
+        `Authorization: Bearer <token>`. Tokens last 30 days unless Tessera is set up otherwise.
+servers:
+    - url: https://tessera.example.com/api/v1
+      description: Replace with Tessera's address once it is deployed.
+security:
+    - bearer: []
+tags:
+    - name: Sign-in
+    - name: Account
+    - name: Scanning
+    - name: Chat
+paths:
+    /auth/login:
+        post:
+            tags: [Sign-in]
+            summary: Sign in with the ERP's web address, user name and password
+            description: |
+                Tessera finds the ERP from the address the user types (a longer address on the same
+                host also works), checks the user name and password against that ERP's own users
+                table, and returns a token. A wrong address, user name or password all get the same
+                422 answer, so the app can't tell which part was wrong.
+
+                Limited to 5 tries a minute for one user name at one ERP, and 20 a minute from one
+                address.
+            operationId: login
+            security: []
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [erp_url, username, password]
+                            properties:
+                                erp_url:
+                                    type: string
+                                    maxLength: 255
+                                    examples: [https://erp.acme.example]
+                                username:
+                                    type: string
+                                    maxLength: 255
+                                    description: The user's ERP email, or another login column the ERP is set up with.
+                                password:
+                                    type: string
+                                    format: password
+                                    maxLength: 255
+                                device_name:
+                                    type: string
+                                    maxLength: 100
+                                    description: Shown to developers in the sign-in log, for example "Pixel 9".
+            responses:
+                '200':
+                    description: Signed in.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [token, token_type, expires_at, user]
+                                properties:
+                                    token:
+                                        type: string
+                                        description: Keep it in the phone's secure storage.
+                                    token_type:
+                                        type: string
+                                        const: Bearer
+                                    expires_at:
+                                        type: [string, 'null']
+                                        format: date-time
+                                    user:
+                                        $ref: '#/components/schemas/User'
+                '403':
+                    description: The account is blocked in Tessera.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Message'
+                '422':
+                    description: The ERP address, user name or password is not right, or a field is missing.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Message'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '503':
+                    description: The ERP's database can't be reached right now.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Message'
+    /auth/logout:
+        post:
+            tags: [Sign-in]
+            summary: Sign out this device
+            description: Revokes the token the request was sent with. Other devices stay signed in.
+            operationId: logout
+            responses:
+                '200':
+                    description: Signed out.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Message'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+    /me:
+        get:
+            tags: [Account]
+            summary: The signed-in user
+            operationId: me
+            responses:
+                '200':
+                    description: The user.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [user]
+                                properties:
+                                    user:
+                                        $ref: '#/components/schemas/User'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Blocked'
+    /me/claude-key:
+        put:
+            tags: [Account]
+            summary: Save the user's own Claude API key
+            description: |
+                Tessera checks the key with Claude before saving it, stores it encrypted, and never
+                sends it back. The app sees only `has_claude_key` and the last four characters.
+                Limited to 10 tries a minute.
+            operationId: saveClaudeKey
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [api_key]
+                            properties:
+                                api_key:
+                                    type: string
+                                    format: password
+                                    minLength: 20
+                                    maxLength: 400
+            responses:
+                '200':
+                    description: Saved.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [user]
+                                properties:
+                                    user:
+                                        $ref: '#/components/schemas/User'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Blocked'
+                '422':
+                    description: Claude didn't accept the key, or it is badly formed.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ValidationError'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '503':
+                    description: Claude can't be reached to check the key. Try again shortly.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Message'
+        delete:
+            tags: [Account]
+            summary: Remove the user's Claude API key
+            operationId: removeClaudeKey
+            responses:
+                '200':
+                    description: Removed.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [user]
+                                properties:
+                                    user:
+                                        $ref: '#/components/schemas/User'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Blocked'
+    /lookups:
+        post:
+            tags: [Scanning]
+            summary: Look up a scanned barcode or invoice number
+            description: |
+                Finds the product with a barcode, or the supplier invoice with a number, in the user's
+                own ERP and company. Claude is not involved, so the user needs no Claude key.
+
+                `erp.lookups` on the user says which types this ERP is set up for. The value is matched
+                whole, without spaces at its ends. A 12-digit UPC-A code also finds the same code stored
+                with a leading zero, and the other way round. Depending on the ERP's setup, a typed SKU
+                may work as a barcode too.
+
+                An unknown code is a 200 answer with `record` set to `null`, not an error. A field that
+                this ERP has no data for is `null`.
+
+                Limited to 120 lookups a minute per user.
+            operationId: lookUp
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [type, value]
+                            properties:
+                                type:
+                                    type: string
+                                    enum: [barcode, invoice]
+                                value:
+                                    type: string
+                                    maxLength: 128
+                                    description: The code as it was scanned or typed. Send barcodes as text, never as a number, or leading zeros are lost.
+                                    examples: ['8901234567894', INV-2026-0042]
+            responses:
+                '200':
+                    description: The record, or `null` when no record has this code.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [record, matches]
+                                properties:
+                                    record:
+                                        oneOf:
+                                            - $ref: '#/components/schemas/Product'
+                                            - $ref: '#/components/schemas/SupplierInvoice'
+                                            - type: 'null'
+                                    matches:
+                                        type: integer
+                                        minimum: 0
+                                        maximum: 20
+                                        description: How many records share this code. Above 1, `record` is the newest of them; tell the user there are others.
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Blocked'
+                '409':
+                    description: This ERP isn't set up for this type of lookup (`lookup_not_set_up`).
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/LookupError'
+                '422':
+                    description: The type isn't one of the two, or the value is missing, too long or not text.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ValidationError'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+                '503':
+                    description: The ERP can't be read (`erp_unavailable`), or too many people are using it at once (`erp_busy`). Offer to try again.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/LookupError'
+    /conversations:
+        get:
+            tags: [Chat]
+            summary: The user's conversations, newest first
+            operationId: listConversations
+            parameters:
+                - name: page
+                  in: query
+                  schema:
+                      type: integer
+                      minimum: 1
+            responses:
+                '200':
+                    description: One page of 20 conversations.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [data, meta]
+                                properties:
+                                    data:
+                                        type: array
+                                        items:
+                                            $ref: '#/components/schemas/Conversation'
+                                    meta:
+                                        type: object
+                                        required:
+                                            [current_page, last_page, total]
+                                        properties:
+                                            current_page:
+                                                type: integer
+                                            last_page:
+                                                type: integer
+                                            total:
+                                                type: integer
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Blocked'
+        post:
+            tags: [Chat]
+            summary: Start a conversation
+            operationId: createConversation
+            requestBody:
+                required: false
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            properties:
+                                title:
+                                    type: [string, 'null']
+                                    maxLength: 120
+                                style:
+                                    type: [string, 'null']
+                                    enum: [text, spoken, null]
+                                    default: text
+                                    description: |
+                                        `spoken` gives answers made to be heard: one or two plain sentences, with
+                                        amounts written the way they are said. Fixed for the whole conversation.
+            responses:
+                '201':
+                    description: Started.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [conversation]
+                                properties:
+                                    conversation:
+                                        $ref: '#/components/schemas/Conversation'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Blocked'
+    /conversations/{conversation}:
+        parameters:
+            - $ref: '#/components/parameters/ConversationId'
+        get:
+            tags: [Chat]
+            summary: A conversation and its messages
+            description: Messages are the user's questions and Claude's answers, oldest first.
+            operationId: showConversation
+            responses:
+                '200':
+                    description: The conversation.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [conversation, messages]
+                                properties:
+                                    conversation:
+                                        $ref: '#/components/schemas/Conversation'
+                                    messages:
+                                        type: array
+                                        items:
+                                            $ref: '#/components/schemas/ChatMessage'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Blocked'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+        delete:
+            tags: [Chat]
+            summary: Delete a conversation
+            operationId: deleteConversation
+            responses:
+                '200':
+                    description: Deleted.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Message'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Blocked'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+    /conversations/{conversation}/photos/{photo}:
+        parameters:
+            - $ref: '#/components/parameters/ConversationId'
+            - name: photo
+              in: path
+              required: true
+              schema:
+                  type: string
+                  description: A ULID, from a message's `photos`.
+        get:
+            tags: [Chat]
+            summary: A picture from a question
+            description: |
+                Only for the user who sent it, with their token like any other request; the address alone
+                doesn't open it. The picture never changes, so the app can keep it for as long as it shows
+                the conversation.
+            operationId: showPhoto
+            responses:
+                '200':
+                    description: The picture, exactly as it was sent.
+                    content:
+                        image/jpeg:
+                            schema:
+                                type: string
+                                format: binary
+                        image/png:
+                            schema:
+                                type: string
+                                format: binary
+                        image/webp:
+                            schema:
+                                type: string
+                                format: binary
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Blocked'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+    /conversations/{conversation}/cancel:
+        parameters:
+            - $ref: '#/components/parameters/ConversationId'
+        post:
+            tags: [Chat]
+            summary: Stop the answer in progress
+            description: |
+                Stops the answer and takes its question back: neither is part of the conversation any
+                more, and Claude doesn't see them again. Once this returns, the conversation takes a new
+                question. The cancelled request itself ends with a `cancelled` error a moment later.
+            operationId: cancelAnswer
+            responses:
+                '200':
+                    description: '`cancelled` is `false` when nothing was being answered, for example because the answer had just finished.'
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [cancelled]
+                                properties:
+                                    cancelled:
+                                        type: boolean
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Blocked'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+                '429':
+                    $ref: '#/components/responses/TooManyRequests'
+    /conversations/{conversation}/messages:
+        parameters:
+            - $ref: '#/components/parameters/ConversationId'
+        post:
+            tags: [Chat]
+            summary: Ask a question and get Claude's answer
+            description: |
+                By default the answer streams as server-sent events (`text/event-stream`). Each event
+                has an `event:` line with its type and a `data:` line with one JSON object:
+
+                | Event | Data | Meaning |
+                | --- | --- | --- |
+                | `text_delta` | `{"type", "text"}` | Add `text` to the answer being shown |
+                | `tool_start` | `{"type", "name"}` | Claude is reading the ERP, for a "Looking at invoices…" hint |
+                | `tool_end` | `{"type", "name", "rows", "failed"}` | That read finished |
+                | `done` | `{"type", "message_id", "text"}` | The whole answer; replace what was streamed with `text` |
+                | `error` | `{"type", "code", "message"}` | The answer stopped; show `message` |
+
+                The stream always ends with `done` or `error`. The answer is finished and saved even if
+                the phone loses the connection, so after a drop, reload the conversation.
+
+                Send `"stream": false` to get one JSON answer instead, with the status codes below. A
+                streamed request gets the 401, 403, 404, 422 for a badly formed request and 429 codes too,
+                and 409 with `answer_in_progress`; its other errors come as an `error` event.
+
+                A conversation answers one question at a time. A question that ends with an error is taken
+                back, so it can be sent again. Its pictures are deleted.
+
+                To send pictures, send the same fields as a form upload with `photos[]`. A conversation holds
+                up to 40 pictures and 10 MB of them; after that it answers `conversation_full` to a question
+                with pictures. A conversation with pictures is deleted 30 days after it was last used,
+                unless Tessera is set up otherwise.
+
+                To ask about a short video, send up to 8 still pictures from it in `photos[]`, and the second
+                each was taken in `photo_times[]`. Tessera numbers and times them for Claude, which takes no
+                video and gets no sound.
+
+                Limited to 10 messages a minute and 300 a day per user.
+            operationId: sendMessage
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/Question'
+                    multipart/form-data:
+                        schema:
+                            description: The way to send pictures. Name the parts `scan[type]`, `scan[value]`, `photos[]` and `photo_times[]`. `stream` can be `true` or `false` as text.
+                            allOf:
+                                - $ref: '#/components/schemas/Question'
+                                - type: object
+                                  properties:
+                                      'photos[]':
+                                          type: array
+                                          maxItems: 8
+                                          description: |
+                                              Up to 4 pictures of what the user is asking about, or up to 8 when
+                                              `photo_times[]` comes with them: JPEG, PNG or WebP, at most 1.5 MB each and
+                                              2,000 pixels on the longer side. The sample server settings take 8 MB in one
+                                              request. They are kept exactly as sent, so remove location data first.
+                                          items:
+                                              type: string
+                                              format: binary
+                                      'photo_times[]':
+                                          type: array
+                                          maxItems: 8
+                                          description: |
+                                              Only for stills from a short video: the second each picture was taken, such as
+                                              `1.5`, one for each picture and in the same order. The times must go up. They can
+                                              start anywhere, because only the time since the first picture is used.
+                                          items:
+                                              type: number
+                                              minimum: 0
+            responses:
+                '200':
+                    description: The answer, streamed or as JSON. A refusal also comes back as 200, with `error` set to `refused`.
+                    content:
+                        text/event-stream:
+                            schema:
+                                type: string
+                                description: Server-sent events, as described above.
+                        application/json:
+                            schema:
+                                oneOf:
+                                    - $ref: '#/components/schemas/Answer'
+                                    - $ref: '#/components/schemas/ChatError'
+                '401':
+                    $ref: '#/components/responses/Unauthenticated'
+                '403':
+                    $ref: '#/components/responses/Blocked'
+                '404':
+                    $ref: '#/components/responses/NotFound'
+                '409':
+                    description: |
+                        The user has no Claude key yet (`no_claude_key`), the conversation is too long or has
+                        no room for more pictures (`conversation_full`), another question is still being answered (`answer_in_progress`),
+                        this question was cancelled (`cancelled`), or its `client_id` belongs to a different
+                        question (`client_id_used`).
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ChatError'
+                '422':
+                    description: Claude rejected the user's key (`key_rejected`), `content` is missing or too long, a picture isn't one Tessera takes, or `photo_times` doesn't match the pictures.
+                    content:
+                        application/json:
+                            schema:
+                                oneOf:
+                                    - $ref: '#/components/schemas/ChatError'
+                                    - $ref: '#/components/schemas/ValidationError'
+                '413':
+                    description: The upload is larger than the server takes. Send fewer or smaller pictures.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Message'
+                '429':
+                    description: Tessera's chat limit, or the user's Claude rate limit (`rate_limited`).
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ChatError'
+                '503':
+                    description: Claude is busy or can't be reached (`busy`, `unreachable`, `failed`).
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ChatError'
+components:
+    securitySchemes:
+        bearer:
+            type: http
+            scheme: bearer
+            description: The token from `POST /auth/login`.
+    parameters:
+        ConversationId:
+            name: conversation
+            in: path
+            required: true
+            schema:
+                type: string
+                description: A ULID.
+    responses:
+        Unauthenticated:
+            description: No token, or the token has expired or been revoked. Sign in again.
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/Message'
+        Blocked:
+            description: The account is blocked in Tessera, or its ERP has been turned off. Sign the user out and show `message`.
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/Message'
+        NotFound:
+            description: No such conversation for this user.
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/Message'
+        TooManyRequests:
+            description: Too many requests. Wait for the number of seconds in the `Retry-After` header.
+            headers:
+                Retry-After:
+                    schema:
+                        type: integer
+            content:
+                application/json:
+                    schema:
+                        $ref: '#/components/schemas/Message'
+    schemas:
+        Question:
+            type: object
+            required: [content]
+            properties:
+                content:
+                    type: string
+                    maxLength: 8000
+                stream:
+                    type: boolean
+                    default: true
+                scan:
+                    type: [object, 'null']
+                    description: |
+                        The last thing the user scanned, so that "this" means something. Send only the
+                        code: Tessera reads the record from the ERP itself. A code it can't find doesn't
+                        stop the question.
+                    required: [type, value]
+                    properties:
+                        type:
+                            type: string
+                            enum: [barcode, invoice]
+                        value:
+                            type: string
+                            maxLength: 128
+                client_id:
+                    type: [string, 'null']
+                    maxLength: 64
+                    description: |
+                        An id the app makes for each new question, such as a UUID. If the connection drops,
+                        send the same question with the same id: it gets the answer it already had, and
+                        Claude isn't asked twice. That answer comes back whole, with `tools_used` empty.
+        Message:
+            type: object
+            required: [message]
+            properties:
+                message:
+                    type: string
+                    description: A sentence the app can show as it is.
+        ValidationError:
+            type: object
+            required: [message, errors]
+            properties:
+                message:
+                    type: string
+                errors:
+                    type: object
+                    additionalProperties:
+                        type: array
+                        items:
+                            type: string
+        User:
+            type: object
+            required:
+                [
+                    id,
+                    username,
+                    name,
+                    email,
+                    company_id,
+                    has_claude_key,
+                    claude_key_last4,
+                    erp,
+                ]
+            properties:
+                id:
+                    type: integer
+                username:
+                    type: string
+                name:
+                    type: [string, 'null']
+                email:
+                    type: [string, 'null']
+                company_id:
+                    type: [string, 'null']
+                    description: The user's company in the ERP, when the ERP has one per user.
+                has_claude_key:
+                    type: boolean
+                claude_key_last4:
+                    type: [string, 'null']
+                erp:
+                    type: object
+                    required: [name, base_url, lookups, invoice_number_pattern]
+                    properties:
+                        name:
+                            type: string
+                        base_url:
+                            type: string
+                        lookups:
+                            type: array
+                            description: What `POST /lookups` can find in this ERP. Hide scanning for a type that isn't listed.
+                            items:
+                                type: string
+                                enum: [barcode, invoice]
+                        invoice_number_pattern:
+                            type: [string, 'null']
+                            description: |
+                                A regular expression, without slashes around it, that finds this ERP's supplier
+                                invoice numbers in printed text. `null` when their numbers have no fixed form;
+                                let the user pick or type the number then.
+                            examples: ['INV-\d{4}-\d{3,6}']
+        Product:
+            type: object
+            description: Amounts and quantities are strings, so no phone rounds them.
+            required:
+                [
+                    type,
+                    id,
+                    barcode,
+                    sku,
+                    name,
+                    detail,
+                    stock,
+                    unit,
+                    rack,
+                    on_order,
+                    price,
+                    last_cost,
+                    last_bought,
+                    supplier,
+                    currency,
+                ]
+            properties:
+                type:
+                    type: string
+                    const: product
+                id:
+                    type: string
+                    description: The product's id in the ERP.
+                barcode:
+                    type: [string, 'null']
+                sku:
+                    type: [string, 'null']
+                name:
+                    type: [string, 'null']
+                detail:
+                    type: [string, 'null']
+                stock:
+                    type: [string, 'null']
+                    description: Quantity in stock, in `unit`. It can be a fraction.
+                    examples: ['37.5']
+                unit:
+                    type: [string, 'null']
+                    examples: [kg]
+                rack:
+                    type: [string, 'null']
+                on_order:
+                    type: [string, 'null']
+                    description: Quantity ordered from suppliers and not received yet.
+                price:
+                    type: [string, 'null']
+                    description: The selling price.
+                    examples: ['95.00']
+                last_cost:
+                    type: [string, 'null']
+                    description: What the company last paid for one unit.
+                last_bought:
+                    type: [string, 'null']
+                    format: date
+                supplier:
+                    type: [string, 'null']
+                currency:
+                    type: [string, 'null']
+                    description: ISO code of the amounts.
+                    examples: [INR]
+        SupplierInvoice:
+            type: object
+            description: An invoice that the company has to pay. Amounts and quantities are strings, so no phone rounds them.
+            required:
+                [
+                    type,
+                    id,
+                    number,
+                    supplier,
+                    issued_on,
+                    due_on,
+                    purchase_order,
+                    tax,
+                    total,
+                    paid,
+                    currency,
+                    lines,
+                    more_lines,
+                ]
+            properties:
+                type:
+                    type: string
+                    const: invoice
+                id:
+                    type: string
+                    description: The invoice's id in the ERP.
+                number:
+                    type: [string, 'null']
+                supplier:
+                    type: [string, 'null']
+                issued_on:
+                    type: [string, 'null']
+                    format: date
+                due_on:
+                    type: [string, 'null']
+                    format: date
+                purchase_order:
+                    type: [string, 'null']
+                    description: The purchase order's number.
+                tax:
+                    type: [string, 'null']
+                total:
+                    type: [string, 'null']
+                    description: The total with tax.
+                paid:
+                    type: [string, 'null']
+                    description: The amount paid so far.
+                currency:
+                    type: [string, 'null']
+                    description: ISO code of the amounts.
+                lines:
+                    type: array
+                    description: Up to 100 lines, in the order they were entered.
+                    items:
+                        type: object
+                        required: [id, name, quantity, amount]
+                        properties:
+                            id:
+                                type: string
+                            name:
+                                type: [string, 'null']
+                            quantity:
+                                type: [string, 'null']
+                            amount:
+                                type: [string, 'null']
+                more_lines:
+                    type: boolean
+                    description: Whether the invoice has more than the 100 lines shown.
+        LookupError:
+            type: object
+            required: [error, message]
+            properties:
+                error:
+                    type: string
+                    enum: [lookup_not_set_up, erp_unavailable, erp_busy]
+                message:
+                    type: string
+                    description: A sentence the app can show as it is.
+        Conversation:
+            type: object
+            required: [id, title, style, erp, last_message_at, created_at]
+            properties:
+                id:
+                    type: string
+                title:
+                    type: [string, 'null']
+                style:
+                    type: string
+                    enum: [text, spoken]
+                erp:
+                    type: string
+                    description: The ERP's name.
+                last_message_at:
+                    type: [string, 'null']
+                    format: date-time
+                created_at:
+                    type: [string, 'null']
+                    format: date-time
+        ToolUsed:
+            type: object
+            required: [name, rows, failed]
+            properties:
+                name:
+                    type: string
+                rows:
+                    type: [integer, 'null']
+                failed:
+                    type: boolean
+        ChatMessage:
+            type: object
+            required:
+                [
+                    id,
+                    role,
+                    text,
+                    scan,
+                    client_id,
+                    photos,
+                    tools_used,
+                    created_at,
+                ]
+            properties:
+                id:
+                    type: integer
+                role:
+                    type: string
+                    enum: [user, assistant]
+                text:
+                    type: [string, 'null']
+                scan:
+                    type: [object, 'null']
+                    description: On a question, the code that was sent with it.
+                    required: [type, value]
+                    properties:
+                        type:
+                            type: string
+                            enum: [barcode, invoice]
+                        value:
+                            type: string
+                client_id:
+                    type: [string, 'null']
+                    description: On a question, the id the app gave it.
+                photos:
+                    type: array
+                    description: The pictures sent with a question. Empty on an answer.
+                    items:
+                        type: object
+                        required: [id, url, width, height]
+                        properties:
+                            id:
+                                type: string
+                            url:
+                                type: string
+                                format: uri
+                                description: Opens only with the user's token.
+                            width:
+                                type: integer
+                            height:
+                                type: integer
+                tools_used:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ToolUsed'
+                created_at:
+                    type: [string, 'null']
+                    format: date-time
+        Answer:
+            type: object
+            required: [message_id, text, tools_used]
+            properties:
+                message_id:
+                    type: integer
+                text:
+                    type: string
+                tools_used:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ToolUsed'
+        ChatError:
+            type: object
+            required: [error, message]
+            properties:
+                error:
+                    type: string
+                    enum:
+                        [
+                            no_claude_key,
+                            conversation_full,
+                            answer_in_progress,
+                            cancelled,
+                            client_id_used,
+                            key_rejected,
+                            rate_limited,
+                            busy,
+                            unreachable,
+                            failed,
+                            refused,
+                        ]
+                message:
+                    type: string
+                    description: A sentence the app can show as it is.
+                tools_used:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/ToolUsed'

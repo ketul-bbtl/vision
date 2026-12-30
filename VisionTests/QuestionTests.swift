@@ -52,6 +52,50 @@ import Testing
         #expect(answer.hasPrefix("48,380 rupees to pay, due in 6 days"))
     }
 
+    /// Otherwise a missing price would be spoken as 0.
+    @Test(arguments: ["what is the price", "how many do we have", "which rack is it in", "who is the supplier", "what was the last purchase price", "price and stock please"])
+    func aMissingValueIsNeverAnswered(question: String) {
+        #expect(Question.reply(to: question, about: .product(Product(sku: "TP-01", name: "Tape"))) == .notInRecord)
+    }
+
+    @Test func aMissingPaymentIsNotCalledUnpaid() {
+        let invoice = ERPRecord.invoice(Invoice(number: "B-1", due: Date(timeIntervalSince1970: 1_765_500_000), total: 100, currency: "INR"))
+        #expect(Question.reply(to: "how much do we have to pay", about: invoice) == .notInRecord)
+        #expect(Question.reply(to: "what is the total", about: invoice) == .answer("The total is 100 rupees."))
+        guard case .answer(let answer) = Question.reply(to: "when is it due", about: invoice) else {
+            Issue.record("Not understood")
+            return
+        }
+        #expect(answer.hasPrefix("The due date is"))
+    }
+
+    @Test func answersWithDecimals() {
+        let elbow = ERPRecord.product(Product(name: "Copper elbow", stock: 37.5, unit: "kg", lastCost: 71, currency: "INR"))
+        #expect(Question.reply(to: "how many do we have", about: elbow) == .answer("37.5 kg in stock."))
+        #expect(Question.reply(to: "what was the last purchase price", about: elbow) == .answer("The last cost was 71 rupees."))
+        #expect(Question.reply(to: "when did we last buy this", about: elbow) == .notInRecord)
+    }
+
+    @Test func understandsAFollowUp() {
+        #expect(Question.reply(to: "And who supplied it?", about: valve) == .answer("The supplier is Meridian Industrial Supplies."))
+        #expect(Question.reply(to: "and what does it weigh", about: nil) == .unknown)
+    }
+
+    @Test func missingNamesAreNoHints() {
+        #expect(!Question.vocabulary(for: .product(Product())).contains(""))
+        #expect(Question.vocabulary(for: .product(Product(name: "Tape"))).contains("Tape"))
+    }
+
+    @Test(arguments: [("Which box did I just move?", true), ("what changed", true), ("what just happened", true), ("what is the price", false), ("he moved to Pune", false), ("when did we last buy this", false)])
+    func knowsWhenToSendAShortVideo(heard: String, isMovement: Bool) {
+        #expect(Question.isAboutMovement(heard) == isMovement)
+    }
+
+    @Test(arguments: [("is it damaged", true), ("what colour is it", true), ("read this for me", true), ("when did we last buy this", false), ("who else supplies it", false)])
+    func knowsWhenAPictureHelps(heard: String, helps: Bool) {
+        #expect(Question.isAboutLooks(heard) == helps)
+    }
+
     @Test func leavesOtherTalkAlone() {
         #expect(Question.reply(to: "bring that box over here", about: valve) == .notAQuestion)
         #expect(Question.reply(to: "okay", about: nil) == .notAQuestion)

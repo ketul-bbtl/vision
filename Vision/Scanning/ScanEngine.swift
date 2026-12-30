@@ -36,7 +36,8 @@ nonisolated final class ScanEngine: Sendable {
     }
 
     private struct State {
-        var isOn = false
+        /// What to look for. `nil` while the scanner is off.
+        var rules: ScanRules?
         var voter = ScanVoter()
         var isQuickBusy = false
         var isCarefulBusy = false
@@ -70,54 +71,55 @@ nonisolated final class ScanEngine: Sendable {
         carefulLane.async { _ = Self.lines(in: frame.pixels, level: .accurate, around: middle) }
     }
 
-    func start() {
+    func start(lookingFor rules: ScanRules) {
         state.withLock { state in
             state.voter = ScanVoter()
-            state.isOn = true
+            state.rules = rules.findsSomething ? rules : nil
         }
     }
 
     func stop() {
-        state.withLock { $0.isOn = false }
+        state.withLock { $0.rules = nil }
     }
 
     func submit(_ sample: CMSampleBuffer) {
         guard let pixels = CMSampleBufferGetImageBuffer(sample) else { return }
-        let isFree = state.withLock { state in
-            guard state.isOn, !state.isQuickBusy else { return false }
+        let wanted: ScanRules? = state.withLock { state in
+            guard let rules = state.rules, !state.isQuickBusy else { return nil }
             state.isQuickBusy = true
-            return true
+            return rules
         }
-        guard isFree else { return }
+        guard let wanted else { return }
         let frame = Frame(pixels: pixels)
         quickLane.async { [self] in
-            look(at: frame)
+            look(at: frame, for: wanted)
             state.withLock { $0.isQuickBusy = false }
         }
     }
 
     // MARK: - Quick lane
 
-    private func look(at frame: Frame) {
-        if let sighting = Self.barcode(in: frame.pixels) {
+    private func look(at frame: Frame, for rules: ScanRules) {
+        if rules.barcodes, let sighting = Self.barcode(in: frame.pixels) {
             onEvent(.looking(sighting))
             vote(for: sighting, in: frame)
             return
         }
+        guard let pattern = rules.invoices else { return onEvent(.looking(nil)) }
         // Text requests run one at a time inside Apple's framework. Waiting for the careful
         // lane here would hold up the next barcode.
         guard !state.withLock({ $0.isCarefulBusy }) else { return }
 
         let lines = Self.lines(in: frame.pixels, level: .fast)
-        if let found = Self.invoiceNumber(in: lines) {
+        if let found = Self.invoiceNumber(in: lines, matching: pattern) {
             onEvent(.looking(found))
             let isAnswered = state.withLock { $0.voter.isAnswered(found.code, at: frame.time) }
-            if !isAnswered { readCarefully(found, in: frame) }
+            if !isAnswered { readCarefully(found, in: frame, matching: pattern) }
         } else {
             onEvent(.looking(nil))
             #if !targetEnvironment(simulator)
             // Takes seconds without a Neural Engine, so the simulator skips it.
-            if !lines.isEmpty { readWholeFrame(frame) }
+            if !lines.isEmpty { readWholeFrame(frame, matching: pattern) }
             #endif
         }
     }
@@ -125,16 +127,16 @@ nonisolated final class ScanEngine: Sendable {
     // MARK: - Careful lane
 
     /// Reads one spot again, slowly. Both readers agreeing is enough to act on.
-    private func readCarefully(_ found: Sighting, in frame: Frame) {
+    private func readCarefully(_ found: Sighting, in frame: Frame, matching pattern: InvoicePattern) {
         onCarefulLane { [self] in
             let lines = Self.lines(in: frame.pixels, level: .accurate, around: found.box)
-            guard let careful = Self.invoiceNumber(in: lines) else { return }
+            guard let careful = Self.invoiceNumber(in: lines, matching: pattern) else { return }
             vote(for: Sighting(code: careful.code, box: found.box), votes: careful.code == found.code ? 2 : 1, in: frame)
         }
     }
 
     /// For print too small or faint for the quick lane.
-    private func readWholeFrame(_ frame: Frame) {
+    private func readWholeFrame(_ frame: Frame, matching pattern: InvoicePattern) {
         let isDue = state.withLock { state in
             if let last = state.lastFullLook, frame.time - last < Self.fullLookInterval { return false }
             state.lastFullLook = frame.time
@@ -142,7 +144,7 @@ nonisolated final class ScanEngine: Sendable {
         }
         guard isDue else { return }
         onCarefulLane { [self] in
-            guard let found = Self.invoiceNumber(in: Self.lines(in: frame.pixels, level: .accurate)) else { return }
+            guard let found = Self.invoiceNumber(in: Self.lines(in: frame.pixels, level: .accurate), matching: pattern) else { return }
             onEvent(.looking(found))
             vote(for: found, in: frame)
         }
@@ -184,7 +186,7 @@ nonisolated final class ScanEngine: Sendable {
         // One barcode can come back as several slices. Join them to cover the whole code.
         var boxes: [String: CGRect] = [:]
         for result in request.results ?? [] {
-            guard let value = result.payloadStringValue else { continue }
+            guard let value = result.payloadStringValue, ScanCode.barcode(value).canBeLookedUp else { continue }
             let box = flip(result.boundingBox)
             boxes[value] = boxes[value]?.union(box) ?? box
         }
@@ -207,10 +209,10 @@ nonisolated final class ScanEngine: Sendable {
         return request.results ?? []
     }
 
-    static func invoiceNumber(in lines: [VNRecognizedTextObservation]) -> Sighting? {
+    static func invoiceNumber(in lines: [VNRecognizedTextObservation], matching pattern: InvoicePattern) -> Sighting? {
         for line in lines {
             guard let candidate = line.topCandidates(1).first,
-                  let found = InvoiceNumber.find(in: candidate.string) else { continue }
+                  let found = pattern.find(in: candidate.string), ScanCode.invoice(found.value).canBeLookedUp else { continue }
             let box = (try? candidate.boundingBox(for: found.range))?.boundingBox ?? line.boundingBox
             return Sighting(code: .invoice(found.value), box: flip(box))
         }

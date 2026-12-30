@@ -7,6 +7,8 @@ import Testing
 
 private final class BundleMarker {}
 
+private let pattern = InvoicePattern(#"INV-\d{4}-\d{3,6}"#)!
+
 /// A still from the simulated glasses video, as the pixel buffer the scanner receives.
 private func frame(_ name: String) throws -> CVPixelBuffer {
     let url = try #require(Bundle(for: BundleMarker.self).url(forResource: name, withExtension: "jpg"))
@@ -41,34 +43,63 @@ private func frame(_ name: String) throws -> CVPixelBuffer {
     }
 
     @Test func readsInvoiceNumberAtAGlance() throws {
-        let sighting = try #require(ScanEngine.invoiceNumber(in: ScanEngine.lines(in: frame("invoice"), level: .fast)))
+        let sighting = try #require(ScanEngine.invoiceNumber(in: ScanEngine.lines(in: frame("invoice"), level: .fast), matching: pattern))
         #expect(sighting.code == .invoice("INV-2025-1042"))
     }
 
     /// Quick reading takes this frame, caught mid head turn, for INV-2026-1042.
     @Test func carefulReadingCorrectsAMovingFrame() throws {
         let pixels = try frame("moving")
-        let found = try #require(ScanEngine.invoiceNumber(in: ScanEngine.lines(in: pixels, level: .fast)))
-        let careful = ScanEngine.invoiceNumber(in: ScanEngine.lines(in: pixels, level: .accurate, around: found.box))
+        let found = try #require(ScanEngine.invoiceNumber(in: ScanEngine.lines(in: pixels, level: .fast), matching: pattern))
+        let careful = ScanEngine.invoiceNumber(in: ScanEngine.lines(in: pixels, level: .accurate, around: found.box), matching: pattern)
         #expect(careful?.code == .invoice("INV-2025-1042"))
     }
 
     @Test func ignoresBlurAndProductText() throws {
-        #expect(try ScanEngine.invoiceNumber(in: ScanEngine.lines(in: frame("blur"), level: .fast)) == nil)
-        #expect(try ScanEngine.invoiceNumber(in: ScanEngine.lines(in: frame("valve"), level: .fast)) == nil)
+        #expect(try ScanEngine.invoiceNumber(in: ScanEngine.lines(in: frame("blur"), level: .fast), matching: pattern) == nil)
+        #expect(try ScanEngine.invoiceNumber(in: ScanEngine.lines(in: frame("valve"), level: .fast), matching: pattern) == nil)
         #expect(try ScanEngine.barcode(in: frame("invoice")) == nil)
     }
 }
 
 @Suite struct InvoiceNumberTests {
-    @Test(arguments: ["INV-2025-1042", "Invoice No. INV-2025-1042", "inv 2025 1042", "INV/2025/1042", "INV-2O25-lO42"])
-    func normalises(text: String) {
-        #expect(InvoiceNumber.find(in: text)?.value == "INV-2025-1042")
+    @Test(arguments: [
+        ("INV-2025-1042", "INV-2025-1042"),
+        ("Invoice No. INV-2025-1042", "INV-2025-1042"),
+        ("No.inv-2025-1042.", "inv-2025-1042"),
+        ("INV-2O25-lO42", "INV-2025-1042"),
+        ("INV-2025-104O2", "INV-2025-10402"),
+    ])
+    func findsTheNumberAsPrinted(text: String, number: String) {
+        #expect(pattern.find(in: text)?.value == number)
     }
 
-    @Test(arguments: ["Invoice No.", "TAX INVOICE 2025", "INV-20", "PO-3318"])
+    @Test(arguments: ["Invoice No.", "TAX INVOICE 2025", "INV-20", "PO-3318", "INV/2025/1042", "INV-2025-1042999"])
     func ignoresOtherText(text: String) {
-        #expect(InvoiceNumber.find(in: text) == nil)
+        #expect(pattern.find(in: text) == nil)
+    }
+
+    @Test func keepsTheSeparatorsOfAnotherPattern() {
+        #expect(InvoicePattern(#"[A-Z]{2}/\d{2}-\d{2}/\d+"#)?.find(in: "Bill: GS/25-26/0042")?.value == "GS/25-26/0042")
+    }
+
+    @Test func marksTheRightPlace() throws {
+        let text = "No. INV-2O25-lO42 x"
+        let found = try #require(pattern.find(in: text))
+        #expect(text[found.range] == "INV-2O25-lO42")
+    }
+
+    @Test func withoutAPatternNothingIsLookedFor() {
+        #expect(InvoicePattern(nil) == nil)
+        #expect(InvoicePattern("") == nil)
+        #expect(InvoicePattern("INV-(") == nil)
+        #expect(!ScanRules().findsSomething)
+    }
+
+    @Test func longCodesAreLeftAlone() {
+        #expect(!ScanCode.barcode(String(repeating: "x", count: 129)).canBeLookedUp)
+        #expect(!ScanCode.barcode("  ").canBeLookedUp)
+        #expect(ScanCode.barcode("0012345").canBeLookedUp)
     }
 }
 

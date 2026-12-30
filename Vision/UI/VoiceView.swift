@@ -1,0 +1,128 @@
+import SwiftUI
+
+/// Choose who speaks the answers, and get the natural voice.
+struct VoiceView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var isConfirmingRemoval = false
+
+    private var voice: VoiceChoice { model.voice }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    choice("Heart", detail: heartDetail, isChosen: voice.isHeartOn, action: voice.useHeart)
+                        .disabled(voice.download != .here)
+                    download
+                    choice("iPhone voice", detail: "Always there, but sounds more like a machine", isChosen: !voice.isHeartOn, action: voice.useThePhonesVoice)
+                } footer: {
+                    Text(footer).foregroundStyle(voice.problem == nil ? Color.quiet : Color.bad).contentTransition(.opacity)
+                }
+                .listRowBackground(Color.sheet)
+
+                Section {
+                    Button(model.isSpeaking ? "Stop" : "Hear an example") {
+                        if model.isSpeaking { model.stopSpeaking() } else { model.hearVoice() }
+                    }
+                    .foregroundStyle(Color.ink)
+                    .disabled(voice.isHeartOn && voice.status == .loading)
+                    if voice.download == .here {
+                        Button("Remove the download", role: .destructive) { isConfirmingRemoval = true }
+                    }
+                } footer: {
+                    Text("Heart is a computer voice from the open Kokoro-82M model, run by Google's MediaPipe. Both are under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).")
+                        .tint(Color.ink)
+                }
+                .listRowBackground(Color.sheet)
+            }
+            .scrollContentBackground(.hidden)
+            .navigationTitle("Voice")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() }.tint(Color.ink) }
+            .animation(.settle, value: voice.download == .here)
+            .animation(.settle, value: voice.problem)
+            .confirmationDialog("Remove Heart from this iPhone?", isPresented: $isConfirmingRemoval, titleVisibility: .visible) {
+                Button("Remove", role: .destructive, action: voice.removeDownload)
+            } message: {
+                Text("This frees \(size). You can download it again.")
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(Color.paper)
+        .onAppear(perform: voice.warmUp)
+    }
+
+    private var size: String { voice.file.size.formatted(.byteCount(style: .file)) }
+
+    private var heartDetail: String {
+        guard voice.isHeartOn else { return "A natural voice, American English" }
+        return switch voice.status {
+        case .loading: "Getting ready"
+        case .tooSlow: "Too slow on this iPhone. Tap to try again"
+        case .failed: "Did not start. Tap to try again"
+        case .off, .ready: "A natural voice, American English"
+        }
+    }
+
+    private var footer: String {
+        if let problem = voice.problem { return problem }
+        if !voice.isSupported { return "Heart needs a real iPhone. It does not run in this simulator." }
+        if voice.download == .here { return "The iPhone voice still speaks while the phone is locked, or when Heart is not ready." }
+        return "One download over Wi-Fi. Keep the app open until it is done. Heart speaks on this iPhone and sends your answers nowhere. Google's MediaPipe, which runs it, sends Google figures about its speed and use."
+    }
+
+    @ViewBuilder private var download: some View {
+        switch voice.download {
+        case .here: EmptyView()
+        case .none:
+            Button("Download Heart (\(size))", action: voice.startDownload)
+                .foregroundStyle(Color.ink)
+                .fontWeight(.medium)
+                .disabled(!voice.isSupported)
+        case .running(let step):
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(name(of: step)).font(.subheadline.monospacedDigit()).foregroundStyle(Color.quiet)
+                    if case .loading(let part) = step {
+                        ProgressView(value: part).tint(Color.ink)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                Button("Cancel", action: voice.stopDownload)
+                    .buttonStyle(.plain)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.ink)
+                    .frame(minHeight: 44)
+            }
+        }
+    }
+
+    private func name(of step: VoiceDownload.Step) -> String {
+        switch step {
+        case .waitingForWiFi: "Waiting for Wi-Fi"
+        case .loading(let part): "\(part.formatted(.percent.precision(.fractionLength(0)))) of \(size)"
+        case .checking, .done: "Checking the file"
+        }
+    }
+
+    private func choice(_ name: String, detail: String, isChosen: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).foregroundStyle(Color.ink)
+                    Text(detail).font(.footnote).foregroundStyle(Color.quiet)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "checkmark")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.ink)
+                    .opacity(isChosen ? 1 : 0)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+}

@@ -3,8 +3,9 @@
 An iPhone app for Meta glasses, which also works with the iPhone's own camera. The wearer looks at a barcode or an invoice number, and the app
 looks it up in the ERP, shows the details and speaks the answer.
 
-**Today it uses made-up sample data** (`SampleERP.swift`). It does not call the Laravel ERP yet. Claude can be
-tried with your own key, see [Claude](#claude).
+People sign in with their ERP login. Records and answers come from **Tessera**, our Laravel server, at the address in
+`TESSERA_HOST` (build settings). The app never talks to the ERP or to Claude itself. What Tessera expects is in
+`Docs/tessera-app-handoff.md`. "Try with sample data" on the sign-in screen uses made-up records and no server.
 
 ## Run it
 
@@ -12,18 +13,27 @@ The Xcode project, target and bundle ID keep the first name, Vision (`in.brainbe
 update in place. People only see `CFBundleDisplayName` in `Config/Info.plist`.
 
 1. Open `Vision.xcodeproj` in Xcode and pick an iPhone simulator.
-2. Run, then choose **Play the sample video**. It plays through Meta's simulated glasses and is only in
-   builds run from Xcode.
+2. Run and tap **Try with sample data**, then **Sample video**. It plays through Meta's simulated glasses
+   and is only in builds run from Xcode.
+
+To see the signed-in screens without a login, start the app with a make-believe server (`Tessera/PretendTessera.swift`,
+left out of release builds). `-signed-in` and `-with-key` are optional:
+
+    xcrun simctl launch booted in.brainbean.vision -pretend-tessera -signed-in -with-key
 
 **Use phone camera** is in every build, release included. It needs a real iPhone, because the simulator has
 no camera, and an Xcode signed in to the Apple team set under *Signing & Capabilities*.
 
 ## Outside code
 
-One package: Meta's official SDK, [meta-wearables-dat-ios](https://github.com/meta/meta-wearables-dat-ios),
-pinned to exactly **1.0.1**. Everything else is Apple's own frameworks.
+Two packages. Everything else is Apple's own frameworks.
 
-Do not raise the version on an Intel Mac. 1.1.0 and later do not compile with Xcode 26.2; Meta asks
+- Meta's official SDK, [meta-wearables-dat-ios](https://github.com/meta/meta-wearables-dat-ios), pinned to exactly **1.0.1**.
+- Google's official [MediaPipe](https://github.com/google-ai-edge/mediapipe) **1.2.3**, for the natural voice.
+  `Packages/MediaPipeVoice` takes only the three files the voice needs from Google's server, with Google's checksums.
+
+Do not raise either version on an Intel Mac. MediaPipe 1.3.0 and later are built with Swift 6.4, which Xcode 26.2 cannot
+read. Meta's 1.1.0 and later do not compile with Xcode 26.2; Meta asks
 for Xcode 26.4, which needs a newer macOS than the 2018 Intel MacBook Pro can run. Upgrade after
 moving to an Apple silicon Mac.
 
@@ -36,14 +46,30 @@ moving to an Apple silicon Mac.
 | Draw the video | `Glasses/VideoOutput.swift` |
 | Read barcodes and invoice numbers on the phone | `Scanning/ScanEngine.swift` |
 | Accept a code only after two votes | `Scanning/ScanVoter.swift` |
-| Look it up | `ERP/ERPModels.swift` (`ERPService`) |
+| Look it up | `Tessera/TesseraERP.swift`, or `ERP/SampleERP.swift` for sample data |
+| Turn Tessera's answer into a record | `Tessera/TesseraRecords.swift` |
+| Show and say money and amounts | `ERP/Figures.swift` |
 | Choose the words to speak | `Speech/SpokenAnswer.swift` |
 | Tie it together | `App/AppModel.swift` |
+
+Any value can be missing in an ERP. A missing value is `nil`: it is left out on screen and never shown or spoken as 0.
+Invoice numbers are found with the pattern the ERP gives at sign-in (`InvoicePattern`). Without one they can only be typed.
+
+## Sign-in
+
+| What | File |
+|---|---|
+| Who is signed in, and what their ERP can look up | `Tessera/Session.swift` |
+| Every call to Tessera | `Tessera/TesseraClient.swift` |
+| What to tell people when a call fails | `Tessera/TesseraProblem.swift` |
+| The sign-in, kept in the Keychain | `Tessera/Vault.swift` |
+
+A sign-in lasts 30 days. When Tessera no longer accepts it, the app goes back to the sign-in screen and says why.
 
 ## The control bar
 
 The camera screen (`UI/LiveView.swift`) has one bar: say again, camera, the live code, microphone, cancel.
-Recent scans and the voice switch are behind the three dots at the top right.
+Recent scans, typing a code, spoken answers, the voice and Claude are behind the three dots at the top right.
 
 - **Camera** stops and starts the stream on the glasses. The connection stays open.
 - **Live code** (`UI/LiveCode.swift`) is drawn from `AppModel.activity`: a turning ring while looking, a
@@ -51,7 +77,7 @@ Recent scans and the voice switch are behind the three dots at the top right.
   Tapping it stops the voice or says the answer again.
 - **Microphone** stays on until it is tapped again, so one question can follow another. The choice is
   remembered for the next connection.
-- **Cancel** closes the result first, then ends the session.
+- **Cancel** stops an open question first, then closes the result, then ends the session.
 
 The result can be pulled down to its title and back up, or tapped on its handle or title. While it is down, new scans
 change the title and leave it down. `LiveView.pulling(in:)` decides whether a drag moves the sheet or scrolls its rows.
@@ -63,10 +89,9 @@ change the title and leave it down. `LiveView.pulling(in:)` decides whether a dr
 | Set up the phone's audio for the glasses | `Speech/AudioRoute.swift` |
 | Turn speech into a question | `Speech/Listener.swift` |
 | Answer from the record on screen | `Speech/Question.swift` |
-| Anything else goes to the server | `ERPService.ask` in `ERP/ERPModels.swift` |
+| Anything else goes to Tessera and Claude | `TesseraChat` in `Tessera/TesseraERP.swift` |
 
-Price, stock, rack, supplier, totals and due dates are answered on the phone at once. `ERPService.ask` returns
-nothing yet, so without a Claude key other questions get "I need Claude for that."
+Price, stock, rack, supplier, totals and due dates are answered on the phone at once.
 
 - The microphone rests while the app speaks, so it never hears itself.
 - Opening the glasses' microphone stops their camera for a moment. Meta asks for the microphone to be ready
@@ -79,18 +104,41 @@ To play recorded questions there (add `-invoice` to ask about the sample invoice
 
     xcrun simctl launch booted in.brainbean.vision -sample-video -ask /full/path/question.wav
 
+## The voice
+
+Answers are spoken by the iPhone's own voice, or by **Heart**, a natural voice people can download under **Voice**.
+Heart is a voice of the open Kokoro-82M model (Apache 2.0). It is a computer voice and runs on the iPhone.
+
+| What | File |
+|---|---|
+| Decide which voice speaks, and play it | `Speech/Speaker.swift` |
+| Load Heart, and know when not to use it | `Speech/NaturalVoice.swift` |
+| The only file that touches MediaPipe | `Speech/Heart.swift` |
+| Write out amounts and units, split long answers | `Speech/SpokenText.swift` |
+| Download, check and remove the 295 MB file | `Speech/VoiceDownload.swift`, `Speech/VoiceChoice.swift` |
+| The page | `UI/VoiceView.swift` |
+
+The iPhone's voice takes over whenever Heart is loading, takes longer than 2.5 seconds, fails, or the phone is locked (iOS
+allows no work on the graphics chip then). It says only what has not been said yet. After two long waits in a row, or a
+crash while loading, Heart stays off until someone taps it again.
+
+Google's files do not run in the simulator of an Intel Mac. To try the page and the change of voices there, use a stand-in
+that hums. Heart itself needs a real iPhone:
+
+    xcrun simctl launch booted in.brainbean.vision -sample-video -pretend-heart
+
 ## Claude
 
-The phone can ask Claude directly, in every build. Choose **Add a Claude key** on the start screen or behind the three
-dots, and paste a key from platform.claude.com. The key is kept in that iPhone's Keychain.
+Tessera asks Claude, with the user's own Claude key. **Turn on Claude** says what is sent, asks for agreement and sends
+the key to Tessera, which checks it and keeps it. The key is not kept on the iPhone, and never belongs in the code.
 
-- Only questions the phone cannot answer are sent, with the record on screen and one camera picture.
-- Questions about what is in view ("What is this?", "What is on my table?") always go to Claude, even with a
-  product on screen. `Question.isAboutTheView` decides. It can be any object, not only goods in the ERP.
-- `Claude/ClaudeDirect.swift` holds the instructions, the model (`claude-opus-5-5`) and the request. If a safety
-  check declines a question, the API may retry it on another Claude model (`fallbacks`).
-- Never write a key into the code. It could be taken out of a shared app and used.
-- For staff, let Laravel ask Claude behind `ERPService.ask`. Then the key stays on the server and nobody needs their own.
+- The question goes with the scanned code. Pictures go only with questions about what is in view, how something looks,
+  or when nothing has been scanned (`Question.isAboutTheView`, `isAboutLooks`).
+- "What did I just move?" sends up to eight stills from the last seconds (`Question.isAboutMovement`). They are only kept in
+  memory, and only while the camera, the microphone and Claude are on.
+- One conversation runs per session. A dropped question is cancelled at Tessera. After a lost connection the same question
+  is sent again with the same id, so it is never asked or paid for twice.
+- The model and the instructions for Claude are set in Tessera.
 
 ## Before using real glasses
 
@@ -115,7 +163,7 @@ captures in `AppStore/captures` and run the command at the top of `Tools/MakeSto
   glasses need Developer Mode.
 - Meta's [iOS guide](https://wearables.developer.meta.com/docs/develop/dat/build-integration-ios) says publishing to
   the App Store is not supported yet. Check it again before a public release.
-- `PrivacyInfo.xcprivacy` covers this app only. Meta's framework has no privacy file of its own, so Apple may
+- `PrivacyInfo.xcprivacy` covers this app only. MediaPipe brings its own. Meta's framework has no privacy file of its own, so Apple may
   send a notice about it.
 
 ## Sample video

@@ -1,69 +1,108 @@
 import SwiftUI
 
-/// Where a Claude key is pasted or removed.
+/// Where Claude is turned on or off. It says what is sent, and to whom, before anything is.
 struct ClaudeKeyView: View {
-    @Environment(AppModel.self) private var model
+    @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
     @State private var problem: String?
-    @State private var checking: Task<Void, Never>?
+    @State private var working: Task<Void, Never>?
+
+    private var hasKey: Bool { session.user?.hasClaudeKey == true }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    if model.hasClaudeKey {
-                        Label("Claude is on", systemImage: "checkmark.circle.fill").foregroundStyle(Color.good)
-                        Button("Remove the key", role: .destructive) { model.setClaudeKey(nil) }
-                    } else {
-                        SecureField("Paste your key", text: $key)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .disabled(checking != nil)
-                        Button(action: save) {
+                if session.isClaudeReady {
+                    Section {
+                        Label("Claude is on\(ending)", systemImage: "checkmark.circle.fill").foregroundStyle(Color.good)
+                        Button("Remove the key", role: .destructive) { work { try await session.removeClaudeKey() } }
+                            .disabled(working != nil)
+                    } footer: {
+                        notes("Removing the key turns Claude off. Scans and simple questions still work.")
+                    }
+                    .listRowBackground(Color.sheet)
+                } else {
+                    Section("When you ask Claude") {
+                        fact("text.bubble", "Your question and the scanned code are sent to Tessera, Brainbean's server.")
+                        fact("camera", "If the question is about what you see, pictures from the camera are sent too.")
+                        fact("arrow.up.forward", "Tessera sends them to Claude, made by Anthropic, with the ERP records needed for the answer.")
+                        fact("tray", "Tessera keeps your questions and answers. You can delete them under Account.")
+                    }
+                    .listRowBackground(Color.sheet)
+                    Section {
+                        if !hasKey {
+                            SecureField("Paste your Claude key", text: $key)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .disabled(working != nil)
+                        }
+                        Button(action: turnOn) {
                             HStack(spacing: 10) {
-                                Text(checking == nil ? "Check and save" : "Checking the key")
-                                if checking != nil { ProgressView() }
+                                Text(working == nil ? "Agree and turn on Claude" : "Checking the key")
+                                if working != nil { ProgressView() }
                             }
                         }
                         .foregroundStyle(Color.ink)
-                        .disabled(trimmed.isEmpty || checking != nil)
+                        .disabled(!hasKey && key.trimmed.isEmpty || working != nil)
+                    } footer: {
+                        notes(hasKey
+                            ? "Your Claude key\(ending) is already at Tessera."
+                            : "Get a key at platform.claude.com. Each question costs a little. The key is kept encrypted at Tessera, not on this iPhone.")
                     }
-                } footer: {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if let problem { Text(problem).foregroundStyle(Color.bad) }
-                        Text("Get a key at platform.claude.com. Each question costs a little.")
-                        Text("Your question, the record on screen and one picture from the camera are sent to Claude. The key stays on this iPhone.")
-                    }
-                    .font(.footnote)
-                    .padding(.top, 4)
+                    .listRowBackground(Color.sheet)
                 }
-                .listRowBackground(Color.sheet)
             }
             .scrollContentBackground(.hidden)
             .navigationTitle("Claude")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() }.tint(Color.ink) }
-            .animation(.settle, value: model.hasClaudeKey)
+            .animation(.settle, value: session.isClaudeReady)
             .animation(.settle, value: problem)
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents(session.isClaudeReady ? [.medium, .large] : [.large])
         // The dark button on the start screen would show through the small print.
         .presentationBackground(Color.paper)
-        .onDisappear { checking?.cancel() }
+        .onDisappear { working?.cancel() }
     }
 
-    private var trimmed: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var ending: String { session.user?.claudeKeyLast4.map { ", key ending in \($0)" } ?? "" }
 
-    private func save() {
+    private func fact(_ icon: String, _ text: String) -> some View {
+        Label { Text(text).font(.subheadline).foregroundStyle(Color.ink) } icon: { Image(systemName: icon).foregroundStyle(Color.quiet) }
+            .padding(.vertical, 2)
+    }
+
+    private func notes(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let problem { Text(problem).foregroundStyle(Color.bad) }
+            Text(text)
+        }
+        .font(.footnote)
+        .padding(.top, 4)
+    }
+
+    private func turnOn() {
+        guard !hasKey else { return session.agreeToClaude() }
+        let new = key.trimmed
+        // Checked here, so a refusal always means that Claude itself did not accept it.
+        guard (20...400).contains(new.count), !new.contains(where: \.isWhitespace) else {
+            problem = "That is not a whole Claude key. Copy it again."
+            return
+        }
+        work {
+            try await session.saveClaudeKey(new)
+            session.agreeToClaude()
+            key = ""
+        }
+    }
+
+    private func work(_ step: @escaping () async throws -> Void) {
         problem = nil
-        let new = trimmed
-        checking = Task {
-            defer { checking = nil }
+        working = Task {
+            defer { working = nil }
             do {
-                try await ClaudeDirect(key: new).check()
-                guard !Task.isCancelled else { return }
-                if model.setClaudeKey(new) { key = "" } else { problem = "The iPhone could not save the key." }
+                try await step()
             } catch {
                 if !Task.isCancelled { problem = error.localizedDescription }
             }

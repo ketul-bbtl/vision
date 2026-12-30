@@ -60,8 +60,8 @@ struct ResultCard: View {
     private var title: String {
         switch scan.outcome {
         case .lookingUp: "Looking up"
-        case .found(.product(let product)): product.name
-        case .found(.invoice(let invoice)): invoice.supplier
+        case .found(.product(let product)): product.name ?? "Product without a name"
+        case .found(.invoice(let invoice)): invoice.supplier ?? "Invoice"
         case .notFound: "Not in the ERP"
         case .failed: "No answer from the ERP"
         }
@@ -72,13 +72,26 @@ struct ResultCard: View {
         case .lookingUp:
             Color.clear.frame(height: 1)
         case .found(.product(let product)):
-            ProductDetails(product: product).transition(.opacity)
+            shared { ProductDetails(product: product) }.transition(.opacity)
         case .found(.invoice(let invoice)):
-            InvoiceDetails(invoice: invoice).transition(.opacity)
+            shared { InvoiceDetails(invoice: invoice) }.transition(.opacity)
         case .notFound:
             Note(text: notFoundHelp).transition(.opacity)
-        case .failed:
-            Note(text: "Check the phone's connection, then look at the label again.").transition(.opacity)
+        case .failed(let reason):
+            Note(text: reason).transition(.opacity)
+        }
+    }
+
+    /// The figures, and above them a warning when they are only one of several records.
+    private func shared(@ViewBuilder _ details: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if scan.matches > 1 {
+                Text("\(SpokenAnswer.count(scan.matches)) records share this code. This is the newest.")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Color.soon)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            details()
         }
     }
 
@@ -90,21 +103,36 @@ struct ResultCard: View {
     }
 }
 
+/// Only what the ERP has. A value it does not keep gets no row, and never a 0.
 private struct ProductDetails: View {
     let product: Product
 
+    private var lastBought: String? {
+        let cost = product.lastCost.map { Figures.money($0, product.currency) }
+        return switch (product.lastBought?.shortDay, cost) {
+        case let (day?, cost?): "\(day) at \(cost)"
+        case let (day, cost): day ?? cost
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .top) {
-                Figure(label: "In stock", value: "\(product.stock)", unit: product.unit, tone: product.stock < 10 ? .soon : .ink)
-                Spacer()
-                Figure(label: "Price", value: product.price.rupees)
-                Spacer()
+            if product.stock != nil || product.price != nil {
+                HStack(alignment: .top) {
+                    if let stock = product.stock {
+                        Figure(label: "In stock", value: Figures.quantity(stock), unit: product.unit, tone: stock < 10 ? .soon : .ink)
+                        Spacer()
+                    }
+                    if let price = product.price {
+                        Figure(label: "Price", value: Figures.money(price, product.currency))
+                        Spacer()
+                    }
+                }
             }
             Rows {
                 Row("Rack", product.rack)
-                Row("On order", "\(product.onOrder) \(product.unit)")
-                Row("Last bought", "\(product.lastBought.shortDay) at \(product.lastCost.rupees)")
+                Row("On order", product.onOrder.map { Figures.quantity($0, product.unit) })
+                Row("Last bought", lastBought)
                 Row("Supplier", product.supplier)
                 Row("SKU", product.sku)
                 Row("Details", product.detail)
@@ -116,7 +144,7 @@ private struct ProductDetails: View {
 private struct InvoiceDetails: View {
     let invoice: Invoice
 
-    private var standing: (text: String, tone: Color) {
+    private var standing: (text: String, tone: Color)? {
         switch invoice.standing(on: .now) {
         case .paid: ("Paid in full", .good)
         case .due(0): ("Due today", .soon)
@@ -124,27 +152,38 @@ private struct InvoiceDetails: View {
         case .due(let days): ("Due in \(days) days", days <= 7 ? .soon : .quiet)
         case .overdue(1): ("1 day overdue", .bad)
         case .overdue(let days): ("\(days) days overdue", .bad)
+        case .unpaid, nil: nil
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 2) {
-                Figure(label: invoice.balance > 0 ? "To pay" : "Total", value: (invoice.balance > 0 ? invoice.balance : invoice.total).rupees)
-                Text(standing.text)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(standing.tone)
-            }
-            Rows {
-                ForEach(invoice.lines) { line in
-                    Row("\(line.quantity) × \(line.name)", line.amount.rupees, isItem: true)
+                if let balance = invoice.balance, balance > 0 {
+                    Figure(label: "To pay", value: Figures.money(balance, invoice.currency))
+                } else if let total = invoice.total {
+                    Figure(label: "Total", value: Figures.money(total, invoice.currency))
                 }
-                Row("GST", invoice.tax.rupees)
+                if let standing {
+                    Text(standing.text)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(standing.tone)
+                }
+            }
+            if !invoice.lines.isEmpty || invoice.tax != nil {
+                Rows {
+                    ForEach(invoice.lines) { line in
+                        let name = line.name ?? "Item without a name"
+                        Row(line.quantity.map { "\(Figures.quantity($0)) × \(name)" } ?? name, line.amount.map { Figures.money($0, invoice.currency) } ?? "", isItem: true)
+                    }
+                    if invoice.hasMoreLines { Row("The ERP has more items", "", isItem: false) }
+                    Row(invoice.taxName, invoice.tax.map { Figures.money($0, invoice.currency) })
+                }
             }
             Rows {
                 Row("Purchase order", invoice.purchaseOrder)
-                Row("Issued", invoice.issued.shortDay)
-                Row("Due", invoice.due.shortDay)
+                Row("Issued", invoice.issued?.shortDay)
+                Row("Due", invoice.due?.shortDay)
             }
         }
     }
@@ -187,28 +226,31 @@ private struct Rows<Content: View>: View {
 
 private struct Row: View {
     let label: String
-    let value: String
+    /// `nil` leaves the whole row out.
+    let value: String?
     let isItem: Bool
 
-    init(_ label: String, _ value: String, isItem: Bool = false) {
+    init(_ label: String, _ value: String?, isItem: Bool = false) {
         self.label = label
         self.value = value
         self.isItem = isItem
     }
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(label).foregroundStyle(isItem ? Color.ink : Color.quiet)
-            Spacer(minLength: 0)
-            Text(value)
-                .monospacedDigit()
-                .foregroundStyle(Color.ink)
-                .multilineTextAlignment(.trailing)
+        if let value {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(label).foregroundStyle(isItem ? Color.ink : Color.quiet)
+                Spacer(minLength: 0)
+                Text(value)
+                    .monospacedDigit()
+                    .foregroundStyle(Color.ink)
+                    .multilineTextAlignment(.trailing)
+            }
+            .font(.subheadline)
+            .padding(.vertical, 11)
+            .overlay(alignment: .bottom) { Rectangle().fill(Color.rule).frame(height: 1) }
+            .accessibilityElement(children: .combine)
         }
-        .font(.subheadline)
-        .padding(.vertical, 11)
-        .overlay(alignment: .bottom) { Rectangle().fill(Color.rule).frame(height: 1) }
-        .accessibilityElement(children: .combine)
     }
 }
 

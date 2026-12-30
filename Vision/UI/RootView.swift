@@ -10,7 +10,10 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Color.paper.ignoresSafeArea()
-            if isWearing {
+            if model.session.state == .signedOut {
+                SignInView()
+                    .transition(.opacity)
+            } else if isWearing {
                 LiveView()
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else {
@@ -19,5 +22,6 @@ struct RootView: View {
             }
         }
         .animation(.travel, value: isWearing)
+        .animation(.travel, value: model.session.state == .signedOut)
     }
 }

@@ -11,6 +11,8 @@ struct LiveView: View {
     @Namespace private var travel
     @State private var isShowingRecent = false
     @State private var isShowingClaude = false
+    @State private var isShowingVoice = false
+    @State private var isTypingCode = false
     /// True from a result until it is closed, so later scans reuse the same layout.
     @State private var hasResult = false
 
@@ -69,6 +71,13 @@ struct LiveView: View {
         }
         .sheet(isPresented: $isShowingRecent) { RecentView() }
         .sheet(isPresented: $isShowingClaude) { ClaudeKeyView() }
+        .sheet(isPresented: $isShowingVoice) { VoiceView() }
+        .sheet(isPresented: $isTypingCode) { TypeCodeView() }
+        .onChange(of: model.isAskingForClaude) { _, isAsking in
+            guard isAsking else { return }
+            model.isAskingForClaude = false
+            isShowingClaude = true
+        }
         .onChange(of: shown?.id) { _, id in
             guard id != nil else { return }
             if !hasResult { isLowered = false }
@@ -77,7 +86,7 @@ struct LiveView: View {
         .onChange(of: model.currentID) { _, id in
             if id == nil { hasResult = false }
             // Picked from the list, so the wearer wants to read it.
-            if id != nil, isShowingRecent { isLowered = false }
+            if id != nil, isShowingRecent || isTypingCode { isLowered = false }
         }
         .task {
             try? await Task.sleep(for: .milliseconds(450))
@@ -206,9 +215,9 @@ struct LiveView: View {
                     action: model.toggleMicrophone
                 )
                 Spacer(minLength: 6)
-                barButton(model.current == nil ? "End session" : "Close result", icon: "xmark") {
-                    // Closes the top thing: first the result, then the session.
-                    if model.current == nil { model.endSession() } else { model.closeResult() }
+                barButton(model.isAwaitingAnswer ? "Stop the question" : model.current == nil ? "End session" : "Close result", icon: "xmark") {
+                    // Closes the top thing: first an open question, then the result, then the session.
+                    if model.isAwaitingAnswer { model.dropQuestion() } else if model.current == nil { model.endSession() } else { model.closeResult() }
                 }
             }
             .frame(maxWidth: 400)
@@ -235,6 +244,12 @@ struct LiveView: View {
         if !model.glasses.hasPicture { return "Starting the camera" }
         if model.closedInView != nil { return "Already read. Tap below to open it" }
         if model.sighting != nil { return "Hold still" }
+        switch (model.session.rules.barcodes, model.session.rules.invoices != nil) {
+        case (true, false): return isOnPhone ? "Point at a barcode" : "Look at a barcode"
+        case (false, true): return isOnPhone ? "Point at an invoice number" : "Look at an invoice number"
+        case (false, false): return model.session.canTypeInvoice ? "Type an invoice number from the menu" : "Scanning is not set up for your ERP yet"
+        case (true, true): break
+        }
         return isOnPhone ? "Point at a barcode or an invoice number" : "Look at a barcode or an invoice number"
     }
 
@@ -243,10 +258,15 @@ struct LiveView: View {
             Section(model.glasses.name) {
                 Button("Recent scans", systemImage: "clock") { isShowingRecent = true }
                     .disabled(model.scans.isEmpty)
+                Button("Type a code", systemImage: "keyboard") { isTypingCode = true }
+                    .disabled(!model.session.canTypeBarcode && !model.session.canTypeInvoice)
                 Toggle("Speak answers", systemImage: "speaker.wave.2", isOn: speaksAnswers)
+                Button("Voice", systemImage: "waveform") { isShowingVoice = true }
             }
-            Section {
-                Button(model.hasClaudeKey ? "Claude is on" : "Add a Claude key", systemImage: "key") { isShowingClaude = true }
+            if model.session.user != nil {
+                Section {
+                    Button(model.session.isClaudeReady ? "Claude is on" : "Turn on Claude", systemImage: "key") { isShowingClaude = true }
+                }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -375,8 +395,8 @@ struct LiveView: View {
             }
             .overlay {
                 // Outside the clip, so the photo can leave the video on its way to the card.
-                if isHeld, let scan = model.current {
-                    let box = now.place(scan.photoBox)
+                if isHeld, let scan = model.current, let photoBox = scan.photoBox {
+                    let box = now.place(photoBox)
                     ScanPhoto(image: scan.photo)
                         .matchedGeometryEffect(id: scan.id, in: travel)
                         .frame(width: box.width, height: box.height)
@@ -398,7 +418,7 @@ struct LiveView: View {
     }
 }
 
-/// What was asked and what the ERP says. A solid surface, because it carries figures.
+/// What was asked and what the answer is. A solid surface, because it carries figures.
 private struct TalkPanel: View {
     let question: String
     let answer: String?
@@ -429,13 +449,23 @@ private struct TalkPanel: View {
 }
 
 struct ScanPhoto: View {
-    let image: CGImage
+    /// A typed code has none.
+    let image: CGImage?
 
     var body: some View {
-        Image(decorative: image, scale: 1)
-            .resizable()
-            .aspectRatio(contentMode: .fill)
-            .clipShape(.rect(cornerRadius: 10))
+        if let image {
+            Image(decorative: image, scale: 1)
+                .resizable()
+                .aspectRatio(contentMode: .fill)
+                .clipShape(.rect(cornerRadius: 10))
+        } else {
+            Image(systemName: "keyboard")
+                .font(.title3)
+                .foregroundStyle(Color.quiet)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.paper, in: .rect(cornerRadius: 10))
+                .accessibilityHidden(true)
+        }
     }
 }
 

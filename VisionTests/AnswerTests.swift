@@ -5,7 +5,7 @@ import Testing
 private func invoice(dueIn days: Int, paid: Decimal = 0) -> (Invoice, Date) {
     let today = Date(timeIntervalSince1970: 1_765_500_000)
     let due = Calendar.current.date(byAdding: .day, value: days, to: today)!
-    return (Invoice(number: "INV-2025-1", supplier: "Meridian", issued: today, due: due, purchaseOrder: "PO-1", tax: 7380, total: 48380, paid: paid, lines: []), today)
+    return (Invoice(number: "INV-2025-1", supplier: "Meridian", issued: today, due: due, purchaseOrder: "PO-1", tax: 7380, total: 48380, paid: paid, currency: "INR"), today)
 }
 
 @Suite struct AnswerTests {
@@ -36,14 +36,47 @@ private func invoice(dueIn days: Int, paid: Decimal = 0) -> (Invoice, Date) {
 
     @Test func sampleInvoiceAddsUp() {
         for invoice in SampleERP.invoices {
-            #expect(invoice.lines.reduce(invoice.tax) { $0 + $1.amount } == invoice.total)
+            #expect(invoice.lines.reduce(invoice.tax ?? 0) { $0 + ($1.amount ?? 0) } == invoice.total)
         }
+    }
+
+    @Test func saysOnlyWhatTheERPHas() {
+        #expect(SpokenAnswer.text(for: .product(Product(name: "Copper elbow", stock: 37.5, unit: "kg", currency: "INR"))) == "Copper elbow. 37.5 kg in stock.")
+        #expect(SpokenAnswer.text(for: .product(Product(name: "Tape", rack: "A-1"))) == "Tape. Rack A-1.")
+        #expect(SpokenAnswer.text(for: .product(Product())) == "This product.")
+        let (known, today) = invoice(dueIn: 3)
+        var unpaid = known
+        unpaid.paid = nil
+        #expect(unpaid.balance == nil)
+        #expect(unpaid.standing(on: today) == nil)
+        let answer = SpokenAnswer.text(for: .invoice(unpaid), today: today)
+        #expect(answer.hasPrefix("Meridian. Total 48,380 rupees. The due date is "))
+        for word in ["to pay", "paid", "Paid", "overdue"] { #expect(!answer.contains(word)) }
+        var open = known
+        open.due = nil
+        #expect(SpokenAnswer.text(for: .invoice(open), today: today) == "Meridian. 48,380 rupees to pay.")
+    }
+
+    @Test func saysWhenSeveralRecordsShareTheCode() {
+        #expect(SpokenAnswer.text(for: .product(Product(name: "Tape")), matches: 3) == "Tape. 3 records share this code. This is the newest.")
+        #expect(SpokenAnswer.text(for: .product(Product(name: "Tape")), matches: 20).contains("20 or more"))
+    }
+
+    @Test func figuresKeepTheirCurrency() {
+        #expect(Figures.spokenMoney(95.5, "INR") == "95.5 rupees")
+        #expect(Figures.spokenMoney(95, nil) == "95")
+        #expect(Figures.spokenMoney(95, "USD").localizedCaseInsensitiveContains("dollars"))
+        #expect(Figures.money(95, "INR") == "₹95")
+        #expect(Figures.money(95, nil) == "95")
+        #expect(Figures.money(95, "rupees") == "95")
+        #expect(Figures.quantity(37.5, "kg") == "37.5 kg")
+        #expect(Figures.quantity(Decimal(string: "37.5000")!) == "37.5")
     }
 
     @Test func unknownCodesAreNotGuessed() async throws {
         let erp = SampleERP(delay: .zero)
-        #expect(try await erp.record(for: .barcode("8901234599990")) == nil)
-        #expect(try await erp.record(for: .invoice("INV-2025-9999")) == nil)
+        #expect(try await erp.lookUp(.barcode("8901234599990")).record == nil)
+        #expect(try await erp.lookUp(.invoice("INV-2025-9999")).record == nil)
     }
 }
 

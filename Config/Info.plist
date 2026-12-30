@@ -54,6 +54,8 @@
 			<true/>
 		</dict>
 	</dict>
+	<key>TesseraHost</key>
+	<string>$(TESSERA_HOST)</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>
@@ -73,7 +75,7 @@
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Brainbean Lens turns your spoken questions into text so it can answer them.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Brainbean Lens reads barcodes and invoice numbers with this phone's camera when you work without glasses.</string>
+	<string>Brainbean Lens reads barcodes and invoice numbers with this phone's camera. If you turn on Claude, pictures can also be sent with your questions.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

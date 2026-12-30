@@ -5,6 +5,8 @@ struct ConnectView: View {
     @Environment(\.openURL) private var openURL
     @State private var isShowingSetup = false
     @State private var isShowingClaude = false
+    @State private var isShowingAccount = false
+    @State private var isShowingVoice = false
 
     private var step: String? {
         if case .connecting(let step) = model.glasses.phase { step } else { nil }
@@ -12,6 +14,7 @@ struct ConnectView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            account
             Spacer(minLength: 24)
             SpecimenLabel()
                 .frame(maxWidth: .infinity)
@@ -21,7 +24,7 @@ struct ConnectView: View {
                 .font(.title.weight(.semibold))
                 .foregroundStyle(Color.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(model.glasses.problem ?? "Brainbean Lens reads barcodes and invoice numbers through your Meta glasses or this iPhone's camera.")
+            Text(model.glasses.problem ?? explanation)
                 .font(.body)
                 .foregroundStyle(model.glasses.problem == nil ? Color.quiet : Color.bad)
                 .fixedSize(horizontal: false, vertical: true)
@@ -43,6 +46,8 @@ struct ConnectView: View {
         .padding(.bottom, 12)
         .sheet(isPresented: $isShowingSetup) { SetupView() }
         .sheet(isPresented: $isShowingClaude) { ClaudeKeyView() }
+        .sheet(isPresented: $isShowingAccount) { AccountView() }
+        .sheet(isPresented: $isShowingVoice) { VoiceView() }
         .animation(.settle, value: step)
         .animation(.settle, value: model.glasses.problem)
         #if DEBUG
@@ -56,6 +61,43 @@ struct ConnectView: View {
             }
         }
         #endif
+    }
+
+    private var explanation: String {
+        if model.session.user?.erp.lookups.isEmpty == true {
+            return "Scanning is not set up for your ERP yet. Ask your administrator. You can still ask Claude about what you see."
+        }
+        return "Brainbean Lens reads barcodes and invoice numbers through your Meta glasses or this iPhone's camera."
+    }
+
+    /// Whose data this is, and the way out.
+    private var account: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                if let user = model.session.user {
+                    Text(user.erp.name).font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                    Text(user.name ?? user.username).font(.footnote).foregroundStyle(Color.quiet)
+                } else {
+                    Text("Sample data").font(.subheadline.weight(.semibold)).foregroundStyle(Color.ink)
+                    Text("Not from a real ERP").font(.footnote).foregroundStyle(Color.quiet)
+                }
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+            if model.session.user == nil {
+                Button { model.session.signOut() } label: { Text("Sign in").font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(height: 44).contentShape(.capsule) }
+                    .buttonStyle(.plain)
+                    .glass(interactive: true)
+            } else {
+                Button { isShowingAccount = true } label: { Image(systemName: "person").font(.body.weight(.medium)).frame(width: 44, height: 44).contentShape(.circle) }
+                    .buttonStyle(.plain)
+                    .glass(in: .circle, interactive: true)
+                    .accessibilityLabel("Account")
+            }
+        }
+        .foregroundStyle(Color.ink)
+        .padding(.top, 8)
+        .disabled(step != nil)
     }
 
     private func fix(_ title: String, action: @escaping () -> Void) -> some View {
@@ -89,12 +131,17 @@ struct ConnectView: View {
                 Button { model.connect(to: .phone) } label: { Text("Use phone camera").frame(maxWidth: .infinity) }
                     .sideAction()
                 HStack(spacing: 28) {
-                    Button { isShowingClaude = true } label: {
-                        Text(model.hasClaudeKey ? "Claude is on" : "Add a Claude key").frame(minHeight: 44).contentShape(.rect)
+                    if model.session.user != nil {
+                        Button { isShowingClaude = true } label: {
+                            Text(model.session.isClaudeReady ? "Claude is on" : "Turn on Claude").frame(minHeight: 44).contentShape(.rect)
+                        }
+                    }
+                    Button { isShowingVoice = true } label: {
+                        Text(model.voice.isHeartOn ? "Voice" : "Natural voice").frame(minHeight: 44).contentShape(.rect)
                     }
                     #if DEBUG
                     Button(action: playSample) {
-                        Text("Play the sample video").frame(minHeight: 44).contentShape(.rect)
+                        Text("Sample video").frame(minHeight: 44).contentShape(.rect)
                     }
                     #endif
                 }

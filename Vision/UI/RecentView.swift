@@ -44,19 +44,33 @@ struct RecentView: View {
 
     private func title(of scan: Scan) -> String {
         switch scan.outcome {
-        case .found(.product(let product)): product.name
-        case .found(.invoice(let invoice)): invoice.supplier
+        case .found(.product(let product)): product.name ?? scan.code.text
+        case .found(.invoice(let invoice)): invoice.supplier ?? scan.code.text
         case .lookingUp, .notFound, .failed: scan.code.text
         }
     }
 
     private func summary(of scan: Scan) -> String {
         switch scan.outcome {
-        case .found(.product(let product)): "\(product.stock) \(product.unit) in rack \(product.rack)"
-        case .found(.invoice(let invoice)): "\(invoice.number), \(invoice.balance > 0 ? "\(invoice.balance.rupees) to pay" : "paid")"
+        case .found(.product(let product)): Self.summary(of: product)
+        case .found(.invoice(let invoice)): Self.summary(of: invoice, code: scan.code.text)
         case .lookingUp: "Looking up"
         case .notFound: "Not in the ERP"
         case .failed: "No answer from the ERP"
         }
+    }
+
+    private static func summary(of product: Product) -> String {
+        let stock = product.stock.map { $0 == 0 ? "Out of stock" : "\(Figures.quantity($0, product.unit)) in stock" }
+        let known = [stock, product.rack.map { "rack \($0)" }].compactMap(\.self)
+        return known.isEmpty ? product.sku ?? "In the ERP" : known.joined(separator: ", ")
+    }
+
+    private static func summary(of invoice: Invoice, code: String) -> String {
+        let number = invoice.number ?? code
+        guard let balance = invoice.balance else {
+            return invoice.total.map { "\(number), total \(Figures.money($0, invoice.currency))" } ?? number
+        }
+        return "\(number), \(balance > 0 ? "\(Figures.money(balance, invoice.currency)) to pay" : "paid")"
     }
 }

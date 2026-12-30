@@ -89,12 +89,13 @@ extension View {
     }
 }
 
-extension Decimal {
-    var rupees: String {
-        formatted(.currency(code: "INR").locale(Locale(identifier: "en_IN")).precision(.fractionLength(0...2)))
+extension Date {
+    var shortDay: String {
+        let isThisYear = Calendar.current.isDate(self, equalTo: .now, toGranularity: .year)
+        return formatted(isThisYear ? .dateTime.day().month(.abbreviated) : .dateTime.day().month(.abbreviated).year())
     }
 }
 
-extension Date {
-    var shortDay: String { formatted(.dateTime.day().month(.abbreviated)) }
+extension String {
+    nonisolated var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
