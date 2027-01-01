@@ -744,6 +744,8 @@ final class AppModel {
         let erp = session.erp
         microphoneTask = Task {
             if anew { await erp.endConversation() }
+            // Turned off in the meantime.
+            guard !Task.isCancelled else { return }
             await openMicrophone(holdingCamera: false)
         }
     }
