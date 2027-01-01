@@ -138,6 +138,13 @@ nonisolated enum PretendTessera {
         case ("POST", "conversations"): return .json(#"{"conversation":{"id":"01pretend"}}"#, status: 201)
         case ("GET", "conversations"): return .json(#"{"data":[],"meta":{"current_page":1,"last_page":1,"total":0}}"#)
         case ("POST", let path) where path.hasSuffix("cancel"): return .json(#"{"cancelled":true}"#)
+        case ("POST", let path) where path.hasSuffix("messages") && body.localizedCaseInsensitiveContains("hello"):
+            return .stream([#"{"type":"done","message_id":41,"text":"Hello Priya. I am well, thank you. What can I look up for you?"}"#], delay: .milliseconds(1500))
+        // Long enough to speak over it.
+        case ("POST", let path) where path.hasSuffix("messages") && body.localizedCaseInsensitiveContains("yesterday"):
+            return .stream([#"{"type":"done","message_id":44,"text":"Yesterday's sales were 40,380 rupees from 15 orders. The biggest customer was Example Metals, with 9,100 rupees."}"#], delay: .milliseconds(1500))
+        case ("POST", let path) where path.hasSuffix("messages") && body.localizedCaseInsensitiveContains("sale"):
+            return .stream([#"{"type":"done","message_id":43,"text":"Today's sales are 45,230 rupees from 18 orders. The biggest order is 12,400 rupees, from Meridian Industrial Supplies. That is 12 percent more than yesterday. The most sold item is the ball valve 25 mm, with 40 pieces. Three invoices are still waiting to be paid."}"#], delay: .milliseconds(1500))
         case ("POST", let path) where path.hasSuffix("messages"):
             return .stream([
                 #"{"type":"text_delta","text":"Let me look that up."}"#,

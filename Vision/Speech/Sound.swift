@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 
 /// Speech made by the natural voice, ready to play.
 nonisolated struct Sound: Sendable {
@@ -39,5 +39,44 @@ nonisolated struct Sound: Sendable {
         add(size)
         for sample in samples { add(Int16(min(max(sample, -1), 1) * 32767)) }
         return data
+    }
+
+    /// For playing through an engine, which takes one format only.
+    func buffer(in format: AVAudioFormat) -> AVAudioPCMBuffer? {
+        guard rate > 0, !samples.isEmpty,
+              let own = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 1),
+              let source = AVAudioPCMBuffer(pcmFormat: own, frameCapacity: AVAudioFrameCount(samples.count)) else { return nil }
+        source.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { source.floatChannelData?[0].update(from: $0.baseAddress!, count: samples.count) }
+        guard own != format else { return source }
+        return AVAudioConverter(from: own, to: format)?.convert(source, isLast: true)
+    }
+
+    /// The iPhone's voice does not say when each word begins. A long word takes longer than a short one.
+    func withGuessedWords(of text: String) -> Sound {
+        var result = self
+        var letters = 0
+        let all = max(text.count, 1)
+        result.words = text.split(separator: " ", omittingEmptySubsequences: false).map { word in
+            defer { letters += word.count + 1 }
+            return length * Double(letters) / Double(all)
+        }
+        return result
+    }
+}
+
+nonisolated extension AVAudioConverter {
+    /// - Parameter isLast: False when more sound follows, so that there is no click in between.
+    func convert(_ buffer: AVAudioPCMBuffer, isLast: Bool) -> AVAudioPCMBuffer? {
+        let size = AVAudioFrameCount(Double(buffer.frameLength) * outputFormat.sampleRate / buffer.format.sampleRate) + 64
+        guard let result = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: size) else { return nil }
+        // `convert` calls this before it returns, never later.
+        nonisolated(unsafe) var next: AVAudioPCMBuffer? = buffer
+        let status = convert(to: result, error: nil) { _, state in
+            defer { next = nil }
+            state.pointee = next != nil ? .haveData : isLast ? .endOfStream : .noDataNow
+            return next
+        }
+        return status == .error || result.frameLength == 0 ? nil : result
     }
 }

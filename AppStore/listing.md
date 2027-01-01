@@ -22,10 +22,11 @@ Please try:
 2. Check that the stock, price and amounts match your ERP.
 3. Label torn? Tap the three dots, then "Type a code".
 4. Turn on the microphone and ask "How many are in stock?" or "How much do we have to pay?"
-5. Tap "Turn on Claude", read the page and add your Claude key. Then ask "When did we last buy this?" and "What is this?"
-6. Ask something, then tap X before the answer comes. Ask another question.
-7. On Wi-Fi, tap "Natural voice" on the first screen and download Heart (295 MB). Listen to a few answers. Does it start quickly? Does it say names and amounts correctly? Tell us which iPhone you have.
-8. If you have Meta glasses, tap "Connect glasses" and repeat the steps.
+5. Tap "Turn on Claude", read the page and add your Claude key. Then say "Hello, how are you?" and ask "When did we last buy this?" and "What is this?" Turn the microphone off when you are not asking, because Claude replies to everything it hears.
+6. Ask something with a long answer, such as "What is today's sales?", and ask a second question while the app is speaking. It should be quiet at once and answer the new question. Say "stop" and it should only be quiet. Say "okay" and it should go on. Does it ever stop when nobody speaks?
+7. Say a long question slowly, with a short stop in the middle, such as "Tell me about the ... president of India". Ask "How's today's sales?" Is the text on the screen what you said?
+8. On Wi-Fi, tap "Natural voice" on the first screen and download Heart (295 MB). Listen to a few answers. Does it start quickly? Does it say names and amounts correctly? Does the iPhone voice ever speak instead? Then open "Voice" and tell us what it says under Heart, and which iPhone you have.
+9. If you have Meta glasses, tap "Connect glasses" and repeat the steps.
 
 If you added a Claude key in an older version, please add it again. The old key has been removed from the iPhone.
 
@@ -110,7 +111,7 @@ MADE FOR WORK ON YOUR FEET
 - Download a natural English voice (295 MB) that speaks on the iPhone itself.
 
 OPTIONAL: CLAUDE
-Turn on Claude to ask wider questions, such as when you last bought a part or what an object in front of you is. You need your own Claude API key, and Anthropic charges for its use. Your question, the scanned code and, when they help, pictures from the camera go to our server and from there to Claude, with the ERP records needed for the answer. You are asked first, and you can delete your questions at any time.
+Turn on Claude to ask wider questions, such as when you last bought a part or what an object in front of you is. You need your own Claude API key, and Anthropic charges for its use. While the microphone is on, what it hears is sent as text. That text, the scanned code and, when they help, pictures from the camera go to our server and from there to Claude, with the ERP records needed for the answer. You are asked first, and you can delete your questions at any time.
 
 WHAT YOU NEED
 - An iPhone with iOS 18 or later
@@ -159,7 +160,7 @@ These answers fit version 0.1.3 with the natural voice. Someone responsible in y
 | Contact Info: Email Address | Yes | People may sign in with it, and Tessera keeps it with the user. |
 | Identifiers: User ID | Yes | The ERP user name and user number. |
 | User Content: Photos or Videos | Yes | Pictures can go with a question to Claude, only after the user has agreed. |
-| User Content: Other User Content | Yes | Questions, answers and the scanned code. |
+| User Content: Other User Content | Yes | The text of what is said while the microphone and Claude are on, the answers and the scanned code. |
 | Diagnostics: Performance Data | Yes | Google's MediaPipe, which runs the natural voice, sends Google figures about its speed. |
 | Diagnostics: Other Diagnostic Data | Yes | The same, about its use. |
 
@@ -192,9 +193,9 @@ Scans. Barcodes and invoice numbers are read on the iPhone. The code is sent to 
 
 Camera. Live video is not recorded and is not sent to us. If you have turned on Claude, a picture, or up to eight pictures from the last seconds, can be sent with a question about what you see.
 
-Microphone. When you turn the microphone on, your speech is turned into text to answer your question. This happens on the iPhone where iOS supports it. Otherwise Apple's speech service does it, under Apple's privacy policy. We do not receive or save recordings.
+Microphone. When you turn the microphone on, your speech is turned into text to answer your question. This happens on the iPhone where iOS supports it. Otherwise Apple's speech service does it, under Apple's privacy policy. We do not receive or save recordings. If you have turned on Claude, the text of everything heard while the microphone is on is sent to Tessera and Claude, which can include people near you. Turn the microphone off when you are not asking.
 
-Claude. This is optional, and you are asked first. Simple questions are answered on the iPhone. For others, Tessera sends your question, the ERP records needed for the answer and any pictures to Claude, made by Anthropic. Anthropic handles them under the terms of the account your Claude API key belongs to. Tessera stores the key encrypted. Removing the key in the app turns Claude off.
+Claude. This is optional, and you are asked first. Simple questions are answered on the iPhone. For others, Tessera sends what was said, the ERP records needed for the answer and any pictures to Claude, made by Anthropic. Anthropic handles them under the terms of the account your Claude API key belongs to. Tessera stores the key encrypted. Removing the key in the app turns Claude off.
 
 Natural voice. This is optional. The voice "Heart" is a file that the iPhone downloads from Hugging Face, which sees your network address as any website does. It then speaks on the iPhone, and what it says is not sent anywhere. The software that runs it, Google's MediaPipe, sends Google figures about its speed and use, but not the text.
 

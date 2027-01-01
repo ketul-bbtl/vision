@@ -13,6 +13,8 @@ import Observation
     /// Why the last download failed.
     private(set) var problem: String?
     private(set) var status = NaturalVoice.Status.off
+    /// Why the last answer came in the iPhone's voice, although Heart is chosen.
+    private(set) var excuse: NaturalVoice.Excuse?
     /// The wearer can go back to the iPhone's voice without losing the download.
     private(set) var isNatural: Bool
 
@@ -35,10 +37,15 @@ import Observation
         self.settings = settings
         download = isSupported && file.isHere ? .here : .none
         isNatural = settings.object(forKey: Self.key) as? Bool ?? true
-        let (news, feed) = AsyncStream.makeStream(of: NaturalVoice.Status.self)
+        let (news, feed) = AsyncStream.makeStream(of: NaturalVoice.News.self)
         natural = NaturalVoice(loader: loader, settings: settings) { feed.yield($0) }
         Task { [weak self] in
-            for await status in news { self?.status = status }
+            for await item in news {
+                switch item {
+                case .status(let status): self?.status = status
+                case .excuse(let excuse): self?.excuse = excuse
+                }
+            }
         }
     }
 

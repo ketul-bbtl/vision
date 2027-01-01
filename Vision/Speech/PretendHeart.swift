@@ -5,12 +5,15 @@ import Foundation
 /// Hums in place of the natural voice, because Google's files do not run in this Mac's simulator.
 ///
 ///     xcrun simctl launch booted in.brainbean.vision -sample-video -pretend-heart
+///
+/// `-heart-work 0.6` makes it as slow as an old iPhone: a second of speech takes 0.6 seconds to make.
 nonisolated struct PretendHeart: SpeechMaker {
-    var delay: TimeInterval = 0.3
+    /// How long it takes, as a share of the sound's own length.
+    var work = 0.1
 
     func sound(of text: String) throws -> Sound {
-        Thread.sleep(forTimeInterval: delay)
         let words = text.split(separator: " ")
+        Thread.sleep(forTimeInterval: Double(words.count) / 4 * work)
         let rate = 24000
         let samples = (0..<max(words.count, 1) * rate / 4).map { index -> Float in
             let time = Double(index) / Double(rate)
@@ -35,7 +38,9 @@ nonisolated struct PretendHeart: SpeechMaker {
     @MainActor static var choice: VoiceChoice? {
         guard ProcessInfo.processInfo.arguments.contains("-pretend-heart"),
               let file = try? file(in: .temporaryDirectory.appending(path: "pretend-heart", directoryHint: .isDirectory)) else { return nil }
-        return VoiceChoice(file: file, isSupported: true, loader: { _ in PretendHeart() })
+        let arguments = ProcessInfo.processInfo.arguments
+        let work = arguments.firstIndex(of: "-heart-work").flatMap { Double(arguments[$0 + 1]) } ?? 0.1
+        return VoiceChoice(file: file, isSupported: true, loader: { _ in PretendHeart(work: work) })
     }
 }
 #endif

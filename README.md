@@ -87,22 +87,58 @@ change the title and leave it down. `LiveView.pulling(in:)` decides whether a dr
 | Step | File |
 |---|---|
 | Set up the phone's audio for the glasses | `Speech/AudioRoute.swift` |
-| Turn speech into a question | `Speech/Listener.swift` |
+| Take the app's own voice out of the microphone, play it, and start again when iOS stops the sound | `Speech/TalkAudio.swift` |
+| Notice a voice over the app's own, before there are any words | `Speech/VoiceGate.swift` |
+| Turn sound into words | `Speech/Recogniser.swift` |
+| Turn words into a question | `Speech/Listener.swift` |
+| Leave out what is only an echo of the app | `Speech/Echo.swift` |
+| Correct slips such as "house the stock" for "how's the stock" | `Speech/HeardText.swift` |
+| Tell an interruption from "okay", and a pause from the end | `Speech/TurnTaking.swift` |
+| Decide whether to be quiet, go on or answer | `Speech/Conversation.swift` |
 | Answer from the record on screen | `Speech/Question.swift` |
 | Anything else goes to Tessera and Claude | `TesseraChat` in `Tessera/TesseraERP.swift` |
 
-Price, stock, rack, supplier, totals and due dates are answered on the phone at once.
+Price, stock, rack, supplier, totals and due dates are answered on the phone at once. With Claude on, that is only done
+when every word fits such a question (`Question.isAboutMore`), so "tell me about the president of India" goes to Claude.
 
-- The microphone rests while the app speaks, so it never hears itself.
+- The microphone stays open while the app speaks or waits for an answer. A voice makes the app quiet within about a quarter
+  of a second. Then the words decide: a question is answered, and "stop" ends the answer without asking Claude. After "okay",
+  or two seconds without any words, the app goes on where it stopped.
+- `VoiceGate` learns how loud the app's own voice is in the microphone, and how loud the wearer is. Apple's sound check
+  (`SoundAnalysis`) tells a voice from a machine. It only runs while the app speaks or is about to. People talking nearby can
+  stop the app once. After that it knows how loud they are.
+- This needs Apple's voice processing, which only works well when the voice is played through the microphone's own engine.
+  Where an iPhone or a headset refuses it and the sound is not at the ear, the microphone rests while the app speaks. The
+  app then says "Speak when the app is quiet" when the microphone is turned on.
+- A question ends after 0.7 seconds without voice or new words. After "tell me about the" it is 2.5 seconds. If the wearer
+  goes on within ten seconds and has not heard any of the answer yet, both parts become one question. Once some of it was
+  heard, only words that go on with the question do that, such as "in Mumbai" or "only cash".
+- The times are close to the defaults of [LiveKit](https://docs.livekit.io/reference/agents/turn-handling-options/) and
+  [Pipecat](https://docs.pipecat.ai/api-reference/server/utilities/turn-management/user-turn-strategies). Both need a voice
+  server of their own, so none of their code is used.
+- Once a second the app checks that the microphone still gives sound. iOS can stop it without telling.
 - Opening the glasses' microphone stops their camera for a moment. Meta asks for the microphone to be ready
   before the video starts.
 - Sound from the glasses is call quality while their microphone is on. Bluetooth cannot do both.
-- Speech is recognised on the iPhone where it can be, otherwise by Apple's servers.
+- From iOS 26 Apple's newer recogniser (`SpeechTranscriber`) is used on iPhones that have it. iOS downloads it once, and the
+  older one works until then and whenever the new one fails. The new one cannot be given part names to expect.
+- The older one runs on the iPhone where it can, otherwise on Apple's servers.
 
 The simulator always uses Apple's servers, because its own recogniser hears the same two words in everything.
 To play recorded questions there (add `-invoice` to ask about the sample invoice):
 
     xcrun simctl launch booted in.brainbean.vision -sample-video -ask /full/path/question.wav
+
+Put `-ask` last. Add `simctl launch --console-pty` to see what happened when. `-new-recogniser` tries the way through Apple's
+newer recogniser, but the words are always nonsense there.
+
+| Before `-ask` | What it does |
+|---|---|
+| `-interrupt 2` | Each further recording is spoken over the answer to the one before, two seconds after it begins. |
+| `-echo -26` | The microphone also hears the app itself, 26 decibels quieter than it is played. |
+| `-noise -38` | The room is this loud, in decibels. A quiet room is -65. |
+
+This goes through everything except Apple's echo cancelling, which only a real iPhone has.
 
 ## The voice
 
@@ -118,12 +154,24 @@ Heart is a voice of the open Kokoro-82M model (Apache 2.0). It is a computer voi
 | Download, check and remove the 295 MB file | `Speech/VoiceDownload.swift`, `Speech/VoiceChoice.swift` |
 | The page | `UI/VoiceView.swift` |
 
-The iPhone's voice takes over whenever Heart is loading, takes longer than 2.5 seconds, fails, or the phone is locked (iOS
-allows no work on the graphics chip then). It says only what has not been said yet. After two long waits in a row, or a
-crash while loading, Heart stays off until someone taps it again.
+Whoever has chosen Heart should hear Heart. The iPhone's voice takes over only when there is no other way, and says only what
+has not been said yet:
+
+| When | What happens | Heart is back |
+|---|---|---|
+| The phone is locked or another app is open | iOS allows no work on the graphics chip, so Heart cannot speak. | With the app |
+| Heart is still loading | The answer waits for it, up to 8 seconds. | When it is ready |
+| One sentence takes too long | The app waits three times as long as that sentence should take, at least 4 and at most 8 seconds. | With the next answer |
+| That happens twice in a row, or Heart fails | It is loaded again after 10 seconds, then 20, 40 and so on, up to 5 minutes. | By itself |
+| Three sentences in a row take longer to make than to hear | This iPhone is too slow or too warm at the moment. | After 5 minutes |
+| iOS is short of memory, and less than 250 MB are free | The camera and the answers go first. | By itself, once 600 MB are free |
+| The app was closed while Heart was loading, twice in a row | That may have been Heart's fault, so it is not loaded any more. | When someone taps it |
+
+The page **Voice** says why the iPhone's voice spoke last. Heart makes one piece of an answer at a time. A long sentence is cut
+at a comma, and the first piece is as short as this iPhone needs to begin after about a second.
 
 Google's files do not run in the simulator of an Intel Mac. To try the page and the change of voices there, use a stand-in
-that hums. Heart itself needs a real iPhone:
+that hums. Heart itself needs a real iPhone. `-heart-work 0.7` makes the stand-in slow: 0.7 seconds of work for a second of speech.
 
     xcrun simctl launch booted in.brainbean.vision -sample-video -pretend-heart
 
@@ -132,8 +180,10 @@ that hums. Heart itself needs a real iPhone:
 Tessera asks Claude, with the user's own Claude key. **Turn on Claude** says what is sent, asks for agreement and sends
 the key to Tessera, which checks it and keeps it. The key is not kept on the iPhone, and never belongs in the code.
 
-- The question goes with the scanned code. Pictures go only with questions about what is in view, how something looks,
-  or when nothing has been scanned (`Question.isAboutTheView`, `isAboutLooks`).
+- With Claude on, everything the microphone hears is sent, greetings and talk nearby included. Tessera and Claude decide what
+  to reply. The app only keeps back machine noise, sentences of more than 80 words, and what it can answer from the record.
+- It goes with the scanned code. Pictures go only with questions about what is in view, how something looks, or when
+  nothing has been scanned (`Question.isAboutTheView`, `isAboutLooks`, `isAsking`).
 - "What did I just move?" sends up to eight stills from the last seconds (`Question.isAboutMovement`). They are only kept in
   memory, and only while the camera, the microphone and Claude are on.
 - One conversation runs per session. A dropped question is cancelled at Tessera. After a lost connection the same question

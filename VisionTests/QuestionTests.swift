@@ -121,9 +121,35 @@ import Testing
         #expect(Question.reply(to: "what is the price", about: nil) == .needsScan)
     }
 
+    @Test(arguments: ["Hello, when did we last speak to them", "Hey, who made this", "Please tell me who made this", "Hi, is there a cheaper one"])
+    func aPoliteStartIsStillAQuestion(heard: String) {
+        #expect(Question.reply(to: heard, about: valve) == .unknown)
+    }
+
+    @Test func onlyAskingTakesAPictureAlong() {
+        #expect(Question.isAsking("I want to know what this thing is"))
+        #expect(Question.isAsking("Who is the president of India"))
+        for talk in ["Hello", "Hello, how are you", "Good morning", "Thank you", "Bring that box over here"] {
+            #expect(!Question.isAsking(talk), "\(talk)")
+        }
+    }
+
+    @Test(arguments: ["Tell me about the president of India", "how many states are there in India", "where is Delhi", "what is your name", "what is the price of gold"])
+    func otherQuestionsAreNotAboutTheRecord(heard: String) {
+        #expect(Question.isAboutMore(heard, than: valve) || Question.reply(to: heard, about: valve) == .unknown, "\(heard)")
+    }
+
+    @Test(arguments: ["What is the price", "how many do we have", "How many are left?", "where is it kept", "who is the supplier", "price and stock please", "what is this", "what was the last purchase price", "when did we last buy this", "what is the price of the ball valve", "tell me about this item"])
+    func usualQuestionsStayOnThePhone(heard: String) {
+        #expect(!Question.isAboutMore(heard, than: valve), "\(heard)")
+    }
+
     @Test func machineNoiseIsNotAQuestion() {
         #expect(Question.isNoise("glad ruin glad ruin glad ruin"))
-        #expect(Question.isNoise(Array(repeating: "we were talking about the match", count: 5).joined(separator: " ")))
+        #expect(Question.isNoise("Glad ruin, glad, ruin, glad, ruin"))
+        #expect(Question.isNoise(Array(repeating: "we were talking about the match", count: 14).joined(separator: " ")))
+        // A long question is still a question.
+        #expect(!Question.isNoise(Array(repeating: "we were talking about the match", count: 7).joined(separator: " ")))
         #expect(!Question.isNoise("how many how many ball valves do we have"))
         #expect(!Question.isNoise("what is the total and when is it due"))
     }

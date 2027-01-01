@@ -19,12 +19,12 @@ struct ClaudeKeyView: View {
                         Button("Remove the key", role: .destructive) { work { try await session.removeClaudeKey() } }
                             .disabled(working != nil)
                     } footer: {
-                        notes("Removing the key turns Claude off. Scans and simple questions still work.")
+                        notes("While the microphone is on, what it hears goes to Claude as text, and each reply costs a little. Turn the microphone off when you are not asking. Removing the key turns Claude off. Scans and simple questions still work.")
                     }
                     .listRowBackground(Color.sheet)
                 } else {
-                    Section("When you ask Claude") {
-                        fact("text.bubble", "Your question and the scanned code are sent to Tessera, Brainbean's server.")
+                    Section("When Claude is on") {
+                        fact("text.bubble", "While the microphone is on, what it hears is sent as text to Tessera, Brainbean's server, with the scanned code. That can include people near you.")
                         fact("camera", "If the question is about what you see, pictures from the camera are sent too.")
                         fact("arrow.up.forward", "Tessera sends them to Claude, made by Anthropic, with the ERP records needed for the answer.")
                         fact("tray", "Tessera keeps your questions and answers. You can delete them under Account.")
@@ -48,7 +48,7 @@ struct ClaudeKeyView: View {
                     } footer: {
                         notes(hasKey
                             ? "Your Claude key\(ending) is already at Tessera."
-                            : "Get a key at platform.claude.com. Each question costs a little. The key is kept encrypted at Tessera, not on this iPhone.")
+                            : "Get a key at platform.claude.com. Each reply costs a little. The key is kept encrypted at Tessera, not on this iPhone.")
                     }
                     .listRowBackground(Color.sheet)
                 }

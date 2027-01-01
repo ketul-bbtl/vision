@@ -76,8 +76,10 @@ final class AppModel {
 
     private(set) var isSpeaking = false
     private(set) var microphone: Microphone = .off
+    /// Who has the word, the wearer or the app.
+    private var conversation = Conversation()
     /// The question so far, while it is being asked.
-    private(set) var heard = ""
+    var heard: String { conversation.heard }
     private(set) var exchange: Exchange?
     /// A short message about the microphone.
     private(set) var notice: String?
@@ -98,9 +100,9 @@ final class AppModel {
     }
 
     var activity: Activity {
+        if conversation.isWaiting { return .hearing }
         if current?.outcome == .lookingUp || isAwaitingAnswer { return .lookingUp }
         if isSpeaking { return .speaking }
-        if !heard.isEmpty { return .hearing }
         if glasses.phase == .paused || !glasses.hasPicture { return .paused }
         return sighting == nil ? .looking : .seeing
     }
@@ -123,6 +125,13 @@ final class AppModel {
     @ObservationIgnored private var saidChecking: UUID?
     /// What "say again" repeats, if it is not the record itself.
     @ObservationIgnored private var lastAnswer: String?
+    /// What came while the wearer was speaking. Only said if that was nothing after all.
+    @ObservationIgnored private var heldSpeech: String?
+    /// The voice is about to begin, and when it last ended.
+    @ObservationIgnored private var isAboutToSpeak = false
+    /// The first sound of what it says now, and the last sound of what it said before.
+    @ObservationIgnored private var beganAt: Date?
+    @ObservationIgnored private var spokeAt = Date.distantPast
     /// Remembered between sessions, so the microphone can open before the camera does.
     @ObservationIgnored private var wantsMicrophone: Bool {
         get { UserDefaults.standard.bool(forKey: "microphone") }
@@ -139,9 +148,10 @@ final class AppModel {
         let (events, feed) = AsyncStream.makeStream(of: ScanEngine.Event.self)
         let scanner = ScanEngine { feed.yield($0) }
         let (spoken, spokenFeed) = AsyncStream.makeStream(of: Speaker.Event.self)
-        speaker = Speaker(natural: voice.natural) { spokenFeed.yield($0) }
+        let talk = TalkAudio()
+        speaker = Speaker(natural: voice.natural, talk: talk) { spokenFeed.yield($0) }
         let (speech, speechFeed) = AsyncStream.makeStream(of: Listener.Event.self)
-        listener = Listener { speechFeed.yield($0) }
+        listener = Listener(talk: talk) { speechFeed.yield($0) }
         let video = VideoOutput()
         self.scanner = scanner
         self.video = video
@@ -253,10 +263,12 @@ final class AppModel {
 
     /// For the voice page, also while the answers are muted.
     func hearVoice() {
+        conversation.startOver()
         say("Steel bolts, 8 mm. 240 in stock, rack B-4. Price 1,250 rupees.")
     }
 
     func sayAgain() {
+        conversation.startOver()
         if let lastAnswer {
             say(lastAnswer)
         } else if let current {
@@ -312,10 +324,15 @@ final class AppModel {
         microphone = .off
         video.keepStills(false)
         forgetExchange()
+        // It may have been waiting for a voice that nobody listens to any more.
+        speaker.carryOn()
     }
 
     private var invitation: String {
-        switch current?.outcome {
+        // Without echo cancelling the microphone rests while the app speaks.
+        if !listener.hearsWhileSpeaking { return "Microphone is on. Speak when the app is quiet" }
+        if session.isClaudeReady { return "Claude is listening. Say anything" }
+        return switch current?.outcome {
         case .found(.product): "Ask about the price, stock or supplier"
         case .found(.invoice): "Ask about the total, due date or an item"
         default: "Microphone is on. Ask about anything you scan"
@@ -331,12 +348,10 @@ final class AppModel {
         }
     }
 
-    /// Cancelling the task also cancels the question at Tessera, see `TesseraChat`.
     private func forgetExchange() {
-        answerTask?.cancel()
-        checkingTask?.cancel()
-        heard = ""
-        exchange = nil
+        dropAnswer()
+        conversation.startOver()
+        heldSpeech = nil
         lastAnswer = nil
     }
 
@@ -352,42 +367,79 @@ final class AppModel {
     private func listen() {
         guard microphone == .on else { return }
         video.keepStills(session.isClaudeReady)
-        guard !isSpeaking, !isAwaitingAnswer else { return }
+        guard !isSpeaking || listener.hearsWhileSpeaking else { return }
         listener.listen(for: Question.vocabulary(for: subject))
     }
 
+    /// What the wearer speaks over. "Stop" can also come just after the last word. Who speaks right
+    /// after the first one has heard nothing of the answer yet, and is still asking.
+    private var turn: Conversation.App {
+        if isAwaitingAnswer || isAboutToSpeak || isSpeaking && Date.now.timeIntervalSince(beganAt ?? .now) < 1 { return .working }
+        return isSpeaking || Date.now.timeIntervalSince(spokeAt) < 1 ? .speaking : .quiet
+    }
+
     private func handle(_ event: Listener.Event) {
+        note(event)
         guard microphone == .on else { return }
-        switch event {
-        case .hearing(let text):
-            if heard.isEmpty, !text.isEmpty {
-                notice = nil
-                exchange = nil
-                answerTask?.cancel()
-                checkingTask?.cancel()
-            }
-            heard = text
-        case .question(let text):
-            heard = ""
-            answer(text)
-        case .stopped(let reason):
+        switch conversation.hear(event, while: turn) {
+        case .hold:
+            notice = nil
+            speaker.hold()
+            listener.appHolds()
+        case .carryOn:
+            carryOn()
+        case .beQuiet:
+            // The last answer can still be repeated.
+            heldSpeech = nil
+            dropAnswer()
+            speaker.stop()
+            listen()
+        case .answer(let question):
+            note("answers \(question)")
+            heldSpeech = nil
+            speaker.stop()
+            answer(question)
+        }
+        if case .stopped(let reason) = event {
             closeMicrophone()
             show(notice: reason)
         }
     }
 
+    private func carryOn() {
+        if let text = heldSpeech {
+            heldSpeech = nil
+            say(text)
+        } else {
+            speaker.carryOn()
+            listener.appCarriesOn()
+        }
+    }
+
+    /// Cancelling the task also cancels the question at Tessera, see `TesseraChat`.
+    private func dropAnswer() {
+        answerTask?.cancel()
+        checkingTask?.cancel()
+        waitingFor = nil
+        exchange = nil
+    }
+
     private func answer(_ question: String) {
+        dropAnswer()
         let canAskClaude = session.isClaudeReady
         if canAskClaude, Question.isAboutTheView(question) || Question.isAboutMovement(question) { return ask(question) }
         switch Question.reply(to: question, about: subject) {
+        // One word can fit the record while the question is about something else.
+        case .answer where canAskClaude && Question.isAboutMore(question, than: subject): ask(question)
         case .answer(let answer): reply(answer, to: question)
         // The picture may hold it, such as the total of an invoice the ERP does not have yet.
         case .needsScan where canAskClaude: ask(question)
         case .needsScan: reply("Look at a product or an invoice first.", to: question)
         case .notInRecord where !canAskClaude: reply("The ERP record does not say.", to: question)
-        case .sayAgain: sayAgain()
-        case .notAQuestion: listen()
-        case .notInRecord, .unknown: ask(question)
+        case .sayAgain where lastAnswer != nil || current != nil: sayAgain()
+        // Greetings and other talk too: Tessera and Claude decide what to say, not the app.
+        case .notAQuestion where !canAskClaude, .sayAgain where !canAskClaude: listen()
+        case .notInRecord, .unknown, .notAQuestion, .sayAgain: ask(question)
         }
     }
 
@@ -406,7 +458,7 @@ final class AppModel {
         let id = question.id
         let photo = current?.photo
         let wantsStills = Question.isAboutMovement(text)
-        let wantsPicture = wantsStills || current == nil || Question.isAboutTheView(text) || Question.isAboutLooks(text)
+        let wantsPicture = wantsStills || current == nil && Question.isAsking(text) || Question.isAboutTheView(text) || Question.isAboutLooks(text)
         let erp = session.erp
 
         answerTask?.cancel()
@@ -451,7 +503,7 @@ final class AppModel {
         guard waitingFor == id, isAwaitingAnswer, saidChecking != id else { return }
         saidChecking = id
         checkingTask?.cancel()
-        if !isMuted { speaker.say("Checking.") }
+        if !isMuted, !conversation.isWaiting { say("Checking.") }
     }
 
     private func reply(_ answer: String, to question: String) {
@@ -467,13 +519,16 @@ final class AppModel {
         clearTask?.cancel()
         clearTask = Task {
             try? await Task.sleep(for: delay)
-            if !Task.isCancelled, !isSpeaking, exchange == shown { exchange = nil }
+            if !Task.isCancelled, !isSpeaking, !isAboutToSpeak, exchange == shown { exchange = nil }
         }
     }
 
-    /// The microphone rests while the app speaks, so it never answers itself.
+    /// The microphone stays open, so the wearer can interrupt. Only where the app would hear
+    /// itself does it rest.
     private func say(_ text: String) {
-        listener.pause()
+        // Never talk over the wearer.
+        if conversation.isWaiting { return heldSpeech = text }
+        if !listener.hearsWhileSpeaking { listener.pause() }
         speaker.say(text)
         // Normally the voice says when it has ended. This is for when it never begins.
         resume(after: .seconds(4))
@@ -488,13 +543,25 @@ final class AppModel {
     }
 
     private func handle(_ event: Speaker.Event) {
+        note(event)
         switch event {
-        case .started:
+        case .preparing:
+            isAboutToSpeak = true
+            beganAt = nil
+            if listener.hearsWhileSpeaking { listener.appWillSpeak() }
+        case .started(let words, let length):
             resumeTask?.cancel()
+            if beganAt == nil { beganAt = .now }
+            isAboutToSpeak = false
             isSpeaking = true
+            // The microphone may be back already, if this voice took long to begin.
+            if listener.hearsWhileSpeaking { listener.appSays(words, length: length) } else { listener.pause() }
         case .word: lastWord = .now
         case .ended:
+            isAboutToSpeak = false
             isSpeaking = false
+            spokeAt = .now
+            listener.appIsQuiet()
             if exchange?.answer != nil { clearExchange(after: .seconds(4)) }
             // Long enough for the last word to fade from the room.
             resume(after: .milliseconds(250))
@@ -575,12 +642,15 @@ final class AppModel {
         scans[index].outcome = outcome
         scans[index].matches = matches
         scans[index].answerTime = ContinuousClock.now - start
-        if id == currentID { speak(scans[index]) }
+        guard id == currentID else { return }
+        // The names on it are now worth expecting.
+        listen()
+        speak(scans[index])
     }
 
     private func speak(_ scan: Scan, evenIfMuted: Bool = false) {
-        // Never talk over a question, or in place of its answer.
-        guard (heard.isEmpty && !isAwaitingAnswer) || evenIfMuted else { return }
+        // The answer to a question matters more.
+        guard !isAwaitingAnswer || evenIfMuted else { return }
         guard evenIfMuted || !isMuted else { return listen() }
         switch scan.outcome {
         case .lookingUp: break
@@ -590,27 +660,54 @@ final class AppModel {
         }
     }
 
+    private func note(_ event: Any) {
+        #if DEBUG
+        if let event = event as? Speaker.Event, case .word = event { return }
+        PretendMicrophone.note("\(event)")
+        #endif
+    }
+
     #if DEBUG
-    /// Asks recorded questions one after another, each once the last answer has been given.
+    /// Asks recorded questions one after another, each once the last answer has been given. See the README.
     func rehearse(_ questions: [URL]) {
-        listener.isRehearsing.withLock { $0 = true }
+        let arguments = ProcessInfo.processInfo.arguments
+        func number(after name: String) -> Double? { arguments.firstIndex(of: name).flatMap { Double(arguments[$0 + 1]) } }
+        let microphone = PretendMicrophone(echo: number(after: "-echo"), noise: number(after: "-noise") ?? -65)
+        listener.pretend(with: microphone)
+        // Each recording is spoken this long after the app has begun to answer the one before.
+        let patience = number(after: "-interrupt")
         Task {
-            let wantsInvoice = ProcessInfo.processInfo.arguments.contains("-invoice")
+            let wantsInvoice = arguments.contains("-invoice")
             @MainActor func isReady() -> Bool {
                 guard capture == .none, case .found(let record) = current?.outcome else { return false }
                 return if case .invoice = record { wantsInvoice } else { !wantsInvoice }
             }
-            while !isReady() { try? await Task.sleep(for: .milliseconds(200)) }
+            @MainActor func wait(until isDone: @MainActor () -> Bool) async {
+                while !isDone() { try? await Task.sleep(for: .milliseconds(50)) }
+            }
+            await wait { isReady() }
             // Otherwise the sample video scans something new over every question.
             toggleCamera()
-            if microphone == .off { toggleMicrophone() }
-            while microphone != .on { try? await Task.sleep(for: .milliseconds(200)) }
-            for question in questions {
-                while isSpeaking || !heard.isEmpty || exchange?.answer == nil && exchange != nil { try? await Task.sleep(for: .milliseconds(200)) }
+            if self.microphone == .off { toggleMicrophone() }
+            await wait { self.microphone == .on }
+            for (index, question) in questions.enumerated() {
+                if let patience, index > 0 {
+                    let before = lastAnswer
+                    await wait { isSpeaking && !conversation.isWaiting }
+                    try? await Task.sleep(for: .seconds(patience))
+                    try? await microphone.say(question)
+                    // Long enough for a new answer, if there is going to be one.
+                    for _ in 0..<80 where lastAnswer == before { try? await Task.sleep(for: .milliseconds(100)) }
+                    continue
+                }
+                await wait { !isSpeaking && !isAboutToSpeak && !conversation.isWaiting && !isAwaitingAnswer }
                 try? await Task.sleep(for: .seconds(1))
-                try? await listener.hear(question)
+                try? await microphone.say(question)
                 try? await Task.sleep(for: .seconds(3))
             }
+            await wait { !isSpeaking && !isAboutToSpeak && !conversation.isWaiting && !isAwaitingAnswer }
+            try? await Task.sleep(for: .seconds(1))
+            note("finished")
         }
     }
     #endif

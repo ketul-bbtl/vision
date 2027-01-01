@@ -14,6 +14,12 @@ nonisolated enum AudioRoute {
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) }
     }
 
+    /// True when the sound goes straight to the wearer's ears, so that hardly any of it comes back.
+    static var isAtTheEar: Bool {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        return !outputs.isEmpty && outputs.allSatisfy { [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .headphones].contains($0.portType) }
+    }
+
     static func prepareToSpeak() {
         guard !isTalking.withLock({ $0 }) else { return }
         let audio = AVAudioSession.sharedInstance()
@@ -25,7 +31,8 @@ nonisolated enum AudioRoute {
         let audio = AVAudioSession.sharedInstance()
         isTalking.withLock { $0 = true }
         do {
-            try audio.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .defaultToSpeaker])
+            // The mode for calls: it takes the app's own voice and the noise out of the microphone.
+            try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
             try audio.setActive(true)
             if let glasses = audio.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) {
                 try audio.setPreferredInput(glasses)

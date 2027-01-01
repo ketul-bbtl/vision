@@ -59,16 +59,26 @@ struct VoiceView: View {
         guard voice.isHeartOn else { return "A natural voice, American English" }
         return switch voice.status {
         case .loading: "Getting ready"
-        case .tooSlow: "Too slow on this iPhone. Tap to try again"
+        case .tooSlow: "Too slow at the moment. Tap to try again"
         case .failed: "Did not start. Tap to try again"
-        case .off, .ready: "A natural voice, American English"
+        case .off, .ready: voice.excuse.map { "The iPhone voice spoke last, because \(reason(for: $0))" } ?? "A natural voice, American English"
+        }
+    }
+
+    private func reason(for excuse: NaturalVoice.Excuse) -> String {
+        switch excuse {
+        case .away: "the iPhone was locked or another app was open"
+        case .loading: "Heart was still getting ready"
+        case .slow: "Heart took too long"
+        case .failed: "Heart could not say it"
+        case .noMemory: "the iPhone was short of memory"
         }
     }
 
     private var footer: String {
         if let problem = voice.problem { return problem }
         if !voice.isSupported { return "Heart needs a real iPhone. It does not run in this simulator." }
-        if voice.download == .here { return "The iPhone voice still speaks while the phone is locked, or when Heart is not ready." }
+        if voice.download == .here { return "The iPhone voice still speaks while the phone is locked or another app is open, because iOS does not let Heart run then." }
         return "One download over Wi-Fi. Keep the app open until it is done. Heart speaks on this iPhone and sends your answers nowhere. Google's MediaPipe, which runs it, sends Google figures about its speed and use."
     }
 

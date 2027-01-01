@@ -15,7 +15,7 @@ nonisolated enum Question {
         case notInRecord
         /// A question, but not one this can answer.
         case unknown
-        /// Other talk near the microphone. Best left alone.
+        /// A greeting or other talk. Claude answers it. Without Claude it is best left alone.
         case notAQuestion
     }
 
@@ -48,6 +48,41 @@ nonisolated enum Question {
         return !words.namesATopic && words.has("what is this", "what's this", "what is that", "what's that", "what are these", "what are those", "identify")
     }
 
+    /// Wants to know something, wherever in the sentence that is said. With nothing scanned, only
+    /// this takes a picture along: a greeting or talk nearby should not.
+    static func isAsking(_ heard: String) -> Bool {
+        let words = Words(heard)
+        if words.has("how are you", "how do you do", "how's it going", "how's life", "how's everything") { return false }
+        return words.soundLikeAQuestion || words.has("what", "what's", "which", "who", "who's", "where", "where's", "when", "when's", "why", "how", "how's", "tell me", "show me", "can you", "could you", "explain", "describe", "identify", "check")
+    }
+
+    /// Has words that are neither on the record nor usual in a question about one. "Tell me about
+    /// the president of India" and "how many states are there" are not about the part on screen,
+    /// although they begin like it.
+    static func isAboutMore(_ heard: String, than record: ERPRecord?) -> Bool {
+        let names: [String?] = switch record {
+        case .product(let product): [product.name, product.sku, product.detail, product.supplier]
+        case .invoice(let invoice): [invoice.supplier, invoice.number] + invoice.lines.map(\.name)
+        case nil: []
+        }
+        let known = usual.union(names.compactMap(\.self).flatMap { Words($0).list })
+        return !Words(heard).list.allSatisfy(known.contains)
+    }
+
+    private static let usual = Set(Words("""
+        a about again all also am amount an and any are arriving as at available availability balance bill billed bin bought \
+        buy buying by can check code coming company cost could current currently date day deadline describe detail did do does \
+        due each for from full get give go got gst had has have hello hey how i in incoming invoice is issued it item its kept \
+        know last left like line list location look lot many material me money more mrp much my name need new now number of ok okay on \
+        one or order ordered our outstanding overdue owe paid part pay payment pending per piece please po price product \
+        purchase purchased quantity rack rate remaining right see sell selling sells sent shelf show size sku so specification \
+        status still stock supplied supplier supplies supply tax tell that the their them there these they thing this those to \
+        today total unit us vendor want was way we were what what's when when's where where's which who who's whom how's will with would you
+        """).list)
+
+    /// Begins like a question of its own, not like the rest of another one.
+    static func standsAlone(_ heard: String) -> Bool { Words(heard).soundLikeAQuestion }
+
     /// Asks how something looks or what is written on it, which only a picture can answer.
     static func isAboutLooks(_ heard: String) -> Bool {
         let words = Words(heard)
@@ -63,7 +98,11 @@ nonisolated enum Question {
 
     /// Words the recogniser should expect, so part names and codes come out right.
     static func vocabulary(for record: ERPRecord?) -> [String] {
-        let general = ["GST", "SKU", "rack", "in stock", "on order", "purchase order", "supplier", "due date", "invoice"]
+        let general = [
+            "GST", "SKU", "rack", "in stock", "on order", "purchase order", "supplier", "due date", "invoice",
+            // Otherwise "how's" comes out as "house".
+            "how's", "how's the", "how's today's sales", "how's business", "who's", "today's sales", "yesterday's sales",
+        ]
         let own: [String?] = switch record {
         case .product(let product): [product.name, product.sku, product.supplier, product.rack]
         case .invoice(let invoice): [invoice.supplier, invoice.number, invoice.purchaseOrder] + invoice.lines.map(\.name)
@@ -73,11 +112,11 @@ nonisolated enum Question {
         return Array((general + own.compactMap(\.self)).prefix(100))
     }
 
-    /// A fan or a machine can be heard as a few words over and over, and talk nearby as one
-    /// endless sentence. Neither is a question.
+    /// A fan or a machine can be heard as a few words over and over, and a radio as one endless
+    /// sentence. Neither is meant for the app.
     static func isNoise(_ heard: String) -> Bool {
-        let words = heard.lowercased().split(separator: " ")
-        return words.count > 28 || (words.count >= 6 && Set(words.suffix(6)).count <= 2)
+        let words = heard.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "'" || $0 == "’") }
+        return words.count > 80 || (words.count >= 6 && Set(words.suffix(6)).count <= 2)
     }
 
     /// The parts of an answer, and whether one of them is missing from the record.
@@ -117,7 +156,7 @@ nonisolated enum Question {
             default: found.add(nil)
             }
         }
-        if words.has("rack", "where", "location", "shelf", "bin", "kept") {
+        if words.has("rack", "where", "where's", "location", "shelf", "bin", "kept") {
             found.add(product.rack.map { "It is in rack \($0)." })
         }
         if words.has("supplier", "vendor", "supplies", "who sells", "who supplied", "from whom", "which company") {
@@ -208,8 +247,8 @@ nonisolated enum Question {
                 .replacingOccurrences(of: "’", with: "'")
                 .split { !($0.isLetter || $0.isNumber || $0 == "'") }
                 .map { Self.singular(String($0)) }
-            // "And who supplied it?" is a question too.
-            list = Array(all.drop { ["and", "so", "ok", "okay", "then", "also", "but", "now"].contains($0) })
+            // "And who supplied it?" and "Hello, who supplied it?" are questions too.
+            list = Array(all.drop { ["and", "so", "ok", "okay", "then", "also", "but", "now", "hello", "hi", "hey", "please"].contains($0) })
             text = " " + list.joined(separator: " ") + " "
         }
 
@@ -225,7 +264,7 @@ nonisolated enum Question {
 
         var soundLikeAQuestion: Bool {
             guard let first = list.first, list.count > 1 else { return false }
-            return ["what", "what'", "what's", "who", "when", "where", "which", "why", "how", "is", "are", "do", "doe", "does", "did", "can", "could", "should", "will", "would", "has", "have", "was", "were", "tell", "show", "give", "read", "describe", "compare", "explain"].contains(first)
+            return ["what", "what'", "what's", "who", "who's", "when", "when's", "where", "where's", "which", "why", "how", "how's", "is", "are", "do", "doe", "does", "did", "can", "could", "should", "will", "would", "has", "have", "was", "were", "tell", "show", "give", "read", "describe", "compare", "explain"].contains(first)
         }
 
         /// "valves" and "valve" should match, and so should "items" and "item".
