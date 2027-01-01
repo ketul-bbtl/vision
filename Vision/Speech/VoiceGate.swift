@@ -389,9 +389,17 @@ nonisolated extension AVAudioPCMBuffer {
     }
 
     private func decibels(of piece: Range<Int>) -> Double {
-        guard let samples = floatChannelData?[0], !piece.isEmpty else { return -90 }
+        guard !piece.isEmpty else { return -90 }
         var sum: Float = 0
-        for index in piece { sum += samples[index * stride] * samples[index * stride] }
+        if let samples = floatChannelData?[0] {
+            for index in piece { sum += samples[index * stride] * samples[index * stride] }
+        } else if let samples = int16ChannelData?[0] {
+            // LiveKit's sound comes in whole numbers.
+            for index in piece {
+                let sample = Float(samples[index * stride]) / 32768
+                sum += sample * sample
+            }
+        }
         return Double(10 * log10(max(sum / Float(piece.count), 1e-9)))
     }
 }

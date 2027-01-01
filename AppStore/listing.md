@@ -27,6 +27,7 @@ Please try:
 7. Say a long question slowly, with a short stop in the middle, such as "Tell me about the ... president of India". Ask "How's today's sales?" Is the text on the screen what you said?
 8. On Wi-Fi, tap "Natural voice" on the first screen and download Heart (295 MB). Listen to a few answers. Does it start quickly? Does it say names and amounts correctly? Does the iPhone voice ever speak instead? Then open "Voice" and tell us what it says under Heart, and which iPhone you have.
 9. If you have Meta glasses, tap "Connect glasses" and repeat the steps.
+10. If the app asks how it should listen, choose "LiveKit, for noisy places". Ask questions in a noisy room, with the iPhone and with the glasses. Does it hear you and leave out others? Does the glasses' camera still work? Speak while it answers, and say "okay". Then wait five minutes without a word: it should say goodbye and turn the microphone off. Compare with "This iPhone only" under "Voice".
 
 If you added a Claude key in an older version, please add it again. The old key has been removed from the iPhone.
 
@@ -111,7 +112,7 @@ MADE FOR WORK ON YOUR FEET
 - Download a natural English voice (295 MB) that speaks on the iPhone itself.
 
 OPTIONAL: CLAUDE
-Turn on Claude to ask wider questions, such as when you last bought a part or what an object in front of you is. You need your own Claude API key, and Anthropic charges for its use. While the microphone is on, what it hears is sent as text. That text, the scanned code and, when they help, pictures from the camera go to our server and from there to Claude, with the ERP records needed for the answer. You are asked first, and you can delete your questions at any time.
+Turn on Claude to ask wider questions, such as when you last bought a part or what an object in front of you is. You need your own Claude API key, and Anthropic charges for its use. While the microphone is on, what it hears is sent as text. That text, the scanned code and, when they help, pictures from the camera go to our server and from there to Claude, with the ERP records needed for the answer. You are asked first, and you can delete your questions at any time. If your company uses LiveKit for noisy places, you can choose to send the sound of the microphone live to LiveKit and its speech services instead.
 
 WHAT YOU NEED
 - An iPhone with iOS 18 or later
@@ -164,6 +165,9 @@ These answers fit version 0.1.3 with the natural voice. Someone responsible in y
 | Diagnostics: Performance Data | Yes | Google's MediaPipe, which runs the natural voice, sends Google figures about its speed. |
 | Diagnostics: Other Diagnostic Data | Yes | The same, about its use. |
 
+If people use LiveKit, the sound of the microphone also leaves the phone while it is on. The voice service keeps none of it, and LiveKit says that the speech
+services it uses keep none either. Decide with the person who approves these answers whether to declare **User Content: Audio Data** for it.
+
 For the first four: used for **App Functionality**, **linked** to the user, **not** used for tracking.
 
 For the two under Diagnostics: used for **Analytics**, **not linked** to the user, **not** used for tracking. This is what
@@ -194,6 +198,8 @@ Scans. Barcodes and invoice numbers are read on the iPhone. The code is sent to 
 Camera. Live video is not recorded and is not sent to us. If you have turned on Claude, a picture, or up to eight pictures from the last seconds, can be sent with a question about what you see.
 
 Microphone. When you turn the microphone on, your speech is turned into text to answer your question. This happens on the iPhone where iOS supports it. Otherwise Apple's speech service does it, under Apple's privacy policy. We do not receive or save recordings. If you have turned on Claude, the text of everything heard while the microphone is on is sent to Tessera and Claude, which can include people near you. Turn the microphone off when you are not asking.
+
+LiveKit. This is optional, only offered if your company uses it, and you are asked first. While the microphone is on, its sound goes live to LiveKit and the speech services it uses, which turn it into text and speak the answer. That can include people near you. We do not record it. You can go back to "This iPhone only" under Voice at any time.
 
 Claude. This is optional, and you are asked first. Simple questions are answered on the iPhone. For others, Tessera sends what was said, the ERP records needed for the answer and any pictures to Claude, made by Anthropic. Anthropic handles them under the terms of the account your Claude API key belongs to. Tessera stores the key encrypted. Removing the key in the app turns Claude off.
 

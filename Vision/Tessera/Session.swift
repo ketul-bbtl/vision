@@ -16,6 +16,9 @@ final class Session {
     private(set) var farewell: String?
     /// The user has read what is sent to Claude and agreed to it, on this phone.
     private(set) var hasAgreedToClaude = false
+    /// Whether the microphone goes live to LiveKit. `nil` until the user was asked, because their voice
+    /// then leaves the phone.
+    private(set) var usesLiveVoice: Bool?
 
     /// Called when the user is gone, whoever ended it. Nothing of theirs may stay on screen.
     @ObservationIgnored var onEnd: () -> Void = {}
@@ -29,6 +32,9 @@ final class Session {
     }
 
     var isClaudeReady: Bool { user?.hasClaudeKey == true && hasAgreedToClaude }
+
+    /// The user's ERP lets people talk through LiveKit.
+    var offersLiveVoice: Bool { isClaudeReady && user?.erp.voice == true }
 
     /// What this user's ERP can look up.
     var rules: ScanRules {
@@ -106,6 +112,7 @@ final class Session {
         farewell = nil
         state = .signedIn(user)
         hasAgreedToClaude = settings.bool(forKey: agreement(of: user))
+        usesLiveVoice = settings.object(forKey: liveVoice(of: user)) as? Bool
     }
 
     private func end(because reason: String?) {
@@ -116,6 +123,7 @@ final class Session {
         onEnd()
         erp = SampleERP()
         hasAgreedToClaude = false
+        usesLiveVoice = nil
         farewell = reason
         state = .signedOut
     }
@@ -133,6 +141,16 @@ final class Session {
         guard let token = client.token, self.user?.id == user.id, self.user != user else { return }
         state = .signedIn(user)
         vault.save(.init(token: token, user: user))
+    }
+
+    // MARK: - Live voice
+
+    private func liveVoice(of user: TesseraUser) -> String { "live-voice-\(user.erp.baseUrl)-\(user.id)" }
+
+    func useLiveVoice(_ isOn: Bool) {
+        guard let user else { return }
+        settings.set(isOn, forKey: liveVoice(of: user))
+        usesLiveVoice = isOn
     }
 
     // MARK: - Claude

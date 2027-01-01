@@ -9,6 +9,8 @@ import Synchronization
 nonisolated enum AudioRoute {
     private static let isTalking = Mutex(false)
 
+    static var isOpenForTalk: Bool { isTalking.withLock { $0 } }
+
     /// True when sound is going to Bluetooth, which here means the glasses.
     static var isOnBluetooth: Bool {
         AVAudioSession.sharedInstance().currentRoute.outputs.contains { [.bluetoothA2DP, .bluetoothHFP, .bluetoothLE].contains($0.portType) }
@@ -49,6 +51,21 @@ nonisolated enum AudioRoute {
         let wantsGlasses = audio.availableInputs?.contains { $0.portType == .bluetoothHFP } ?? false
         return !wantsGlasses || audio.currentRoute.inputs.contains { $0.portType == .bluetoothHFP }
     }
+
+    /// Returns once the microphone that was asked for is there. The glasses take a moment to switch
+    /// their Bluetooth mode.
+    static func waitUntilReadyToTalk() async throws {
+        let deadline = ContinuousClock.now + .seconds(4)
+        while !isTalkReady {
+            guard ContinuousClock.now < deadline else {
+                throw ConnectionProblem("The glasses microphone did not start. Try again.")
+            }
+            try await Task.sleep(for: .milliseconds(80))
+        }
+    }
+
+    /// 0 for a quiet room to 1 for a clear voice. It falls slowly.
+    static func level(of decibels: Double, after last: Double) -> Double { max(min(max((decibels + 50) / 35, 0), 1), last * 0.8) }
 
     static func closeTalk() {
         isTalking.withLock { $0 = false }

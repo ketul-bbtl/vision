@@ -24,7 +24,7 @@ struct ClaudeKeyView: View {
                     .listRowBackground(Color.sheet)
                 } else {
                     Section("When Claude is on") {
-                        fact("text.bubble", "While the microphone is on, what it hears is sent as text to Tessera, Brainbean's server, with the scanned code. That can include people near you.")
+                        fact("text.bubble", "While the microphone is on, what it hears is sent as text to Tessera, Brainbean's server, with the scanned code. That can include people near you. If your company uses LiveKit, you are asked about that separately.")
                         fact("camera", "If the question is about what you see, pictures from the camera are sent too.")
                         fact("arrow.up.forward", "Tessera sends them to Claude, made by Anthropic, with the ERP records needed for the answer.")
                         fact("tray", "Tessera keeps your questions and answers. You can delete them under Account.")

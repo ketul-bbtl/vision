@@ -26,13 +26,15 @@ no camera, and an Xcode signed in to the Apple team set under *Signing & Capabil
 
 ## Outside code
 
-Two packages. Everything else is Apple's own frameworks.
+Three packages. Everything else is Apple's own frameworks.
 
 - Meta's official SDK, [meta-wearables-dat-ios](https://github.com/meta/meta-wearables-dat-ios), pinned to exactly **1.0.1**.
 - Google's official [MediaPipe](https://github.com/google-ai-edge/mediapipe) **1.2.3**, for the natural voice.
   `Packages/MediaPipeVoice` takes only the three files the voice needs from Google's server, with Google's checksums.
+- LiveKit's official kit, [client-sdk-swift](https://github.com/livekit/client-sdk-swift), pinned to exactly **2.21.0**. It needs
+  Xcode 26.0 or later.
 
-Do not raise either version on an Intel Mac. MediaPipe 1.3.0 and later are built with Swift 6.4, which Xcode 26.2 cannot
+Do not raise Meta's or Google's version on an Intel Mac. MediaPipe 1.3.0 and later are built with Swift 6.4, which Xcode 26.2 cannot
 read. Meta's 1.1.0 and later do not compile with Xcode 26.2; Meta asks
 for Xcode 26.4, which needs a newer macOS than the 2018 Intel MacBook Pro can run. Upgrade after
 moving to an Apple silicon Mac.
@@ -83,6 +85,8 @@ The result can be pulled down to its title and back up, or tapped on its handle 
 change the title and leave it down. `LiveView.pulling(in:)` decides whether a drag moves the sheet or scrolls its rows.
 
 ## How a question flows
+
+This is how the phone does it by itself. With LiveKit it is different, see **Live voice**.
 
 | Step | File |
 |---|---|
@@ -145,6 +149,29 @@ newer recogniser, but the words are always nonsense there.
 | `-noise -38` | The room is this loud, in decibels. A quiet room is -65. |
 
 This goes through everything except Apple's echo cancelling, which only a real iPhone has.
+
+## Live voice
+
+Where Tessera says so (`erp.voice`), the microphone can go live to **LiveKit** instead. Tessera's voice service, which runs there,
+filters out noise and other voices, understands the words, asks Claude and speaks the answer. The app asks the user once per
+sign-in, because their voice leaves the phone, and the choice is under **Voice** afterwards.
+
+| What | File |
+|---|---|
+| The call, and the only file that touches LiveKit | `Speech/LiveVoice.swift` |
+| What is on screen during it | `Speech/LiveTalk.swift` |
+| When to call, hang up and call again | `App/AppModel.swift`, "Live voice" |
+
+- The phone answers from the record on screen here too: the voice service asks it first (`answerFromTheScreen`). It also gets
+  the scanned code and, when they help, pictures.
+- The app keeps its own audio set-up (`AudioRoute`), because of the glasses, and LiveKit's is turned off. `TalkAudio`,
+  `Listener` and `Speaker` rest during a call.
+- When LiveKit or the voice service is not there, the phone listens and speaks by itself, in the same conversation, and a note
+  on screen says so. The same happens when the call breaks four times within five minutes.
+- After five minutes without a word the voice service says so and hangs up, because a call is paid by the minute. The
+  microphone is then off until it is tapped.
+- A call lasts about an hour. The app begins the next one while nobody speaks.
+- What both sides tell each other is in Tessera's `docs/MOBILE-API.md`, under "Live voice". No key is in the app.
 
 ## The voice
 

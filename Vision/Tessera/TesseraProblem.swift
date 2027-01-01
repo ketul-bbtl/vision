@@ -15,6 +15,8 @@ nonisolated struct TesseraProblem: LocalizedError, Equatable {
         case clientIDUsed = "client_id_used"
         case rateLimited = "rate_limited"
         case refused, busy, unreachable, failed
+        case voiceOff = "voice_off"
+        case voiceNotSetUp = "voice_not_set_up"
 
         // What the app finds out itself.
         /// Nothing was sent, because there is no way to the server.

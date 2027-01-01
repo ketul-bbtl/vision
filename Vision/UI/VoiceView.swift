@@ -1,6 +1,12 @@
 import SwiftUI
 
-/// Choose who speaks the answers, and get the natural voice.
+/// What people read before their voice leaves the phone.
+enum LiveVoiceNote {
+    static let question = "LiveKit filters out noise and other voices. While the microphone is on, its sound goes live to LiveKit and the speech services it uses, which can include people near you. It is not recorded. You can change this under Voice."
+    static let page = "With LiveKit, the sound of the microphone goes live to LiveKit and the speech services it uses, and the answers come in LiveKit's voice. It is not recorded. The iPhone listens and speaks by itself when LiveKit is not available."
+}
+
+/// Choose who listens and who speaks the answers, and get the natural voice.
 struct VoiceView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -11,6 +17,18 @@ struct VoiceView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if model.session.offersLiveVoice {
+                    Section {
+                        choice("LiveKit", detail: "Best in noisy places", isChosen: model.session.usesLiveVoice == true) { model.useLiveVoice(true) }
+                        choice("This iPhone only", detail: "Your voice stays with Apple's recogniser", isChosen: model.session.usesLiveVoice == false) { model.useLiveVoice(false) }
+                    } header: {
+                        Text("Listening")
+                    } footer: {
+                        Text(LiveVoiceNote.page)
+                    }
+                    .listRowBackground(Color.sheet)
+                }
+
                 Section {
                     choice("Heart", detail: heartDetail, isChosen: voice.isHeartOn, action: voice.useHeart)
                         .disabled(voice.download != .here)

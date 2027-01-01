@@ -27,6 +27,14 @@ nonisolated struct TesseraERP: ERPService {
     func endConversation() async {
         await chat.startOver()
     }
+
+    func startVoice() async throws -> VoicePass {
+        try await chat.startVoice()
+    }
+
+    func endVoice(_ session: String) async {
+        try? await client.endVoice(session)
+    }
 }
 
 /// One conversation at Tessera, which answers one question at a time.
@@ -75,6 +83,20 @@ actor TesseraChat {
         await dropOpenQuestion()
         conversation = nil
         failures = 0
+    }
+
+    /// The voice service goes on in the same conversation, and the phone's own voice after it.
+    func startVoice() async throws -> VoicePass {
+        await dropOpenQuestion()
+        let pass: VoicePass
+        do {
+            pass = try await client.startVoice(in: conversation)
+        } catch let problem as TesseraProblem where problem.code == .notFound && conversation != nil {
+            // Deleted in the meantime.
+            pass = try await client.startVoice(in: nil)
+        }
+        conversation = pass.conversation.id
+        return pass
     }
 
     // MARK: - Asking

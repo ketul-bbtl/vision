@@ -227,14 +227,7 @@ nonisolated final class Listener: @unchecked Sendable {
                 openings += 1
                 lookAfterSound(openings)
             }
-            // The glasses take a moment to switch their Bluetooth mode.
-            let deadline = ContinuousClock.now + .seconds(4)
-            while !AudioRoute.isTalkReady {
-                guard ContinuousClock.now < deadline else {
-                    throw ConnectionProblem("The glasses microphone did not start. Try again.")
-                }
-                try await Task.sleep(for: .milliseconds(80))
-            }
+            try await AudioRoute.waitUntilReadyToTalk()
         } catch {
             close()
             throw error
@@ -309,8 +302,7 @@ nonisolated final class Listener: @unchecked Sendable {
     /// Runs on the audio thread.
     private func take(_ buffer: AVAudioPCMBuffer) {
         let level = buffer.decibels
-        // Quiet room to a clear voice.
-        loudness.withLock { $0 = max(min(max((level + 50) / 35, 0), 1), $0 * 0.8) }
+        loudness.withLock { $0 = AudioRoute.level(of: level, after: $0) }
         let canBeVoice = check.isVoice
         let pieces = buffer.pieces(of: 0.02)
         let isNoticed = flow.withLockUnchecked { flow in

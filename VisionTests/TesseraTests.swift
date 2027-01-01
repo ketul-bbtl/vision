@@ -241,6 +241,44 @@ private func error(_ code: String) -> StandInServer.Reply {
         }
     }
 
+    private static let pass = #"{"session":{"id":"voice-1","expires_at":"2027-01-02T10:05:00+00:00"},"url":"wss://x.livekit.cloud","token":"jwt","conversation":{"id":"CONVERSATION"}}"#
+
+    @Test func theVoiceServiceGoesOnInTheSameConversation() async throws {
+        let log = Log()
+        let chat = TesseraChat(client: client(log) { entry in
+            if entry.path == "voice/sessions" { return .json(Self.pass.replacingOccurrences(of: "CONVERSATION", with: entry.body.contains("c1") ? "c1" : "c2"), status: 201) }
+            return entry.path.hasSuffix("/messages") ? .stream([done]) : .json(#"{"conversation":{"id":"c1"}}"#, status: 201)
+        }, pace: quick)
+        _ = try await chat.ask(ChatQuestion(text: "One"), onChecking: {})
+        let pass = try await chat.startVoice()
+        #expect(pass.conversation.id == "c1" && pass.token == "jwt")
+        #expect(pass.end == Date(timeIntervalSince1970: 1_798_884_300))
+        #expect(log.all.last?.body == #"{"conversation_id":"c1"}"#)
+        _ = try await chat.ask(ChatQuestion(text: "Two"), onChecking: {})
+        #expect(log.paths.last == "POST conversations/c1/messages")
+    }
+
+    @Test func voiceBeginsANewConversationWhenTheLastOneIsGone() async throws {
+        let log = Log()
+        let chat = TesseraChat(client: client(log) { entry in
+            if entry.path == "voice/sessions" {
+                return entry.body.contains("c1") ? .json(#"{"message":"Not found."}"#, status: 404) : .json(Self.pass.replacingOccurrences(of: "CONVERSATION", with: "c2"), status: 201)
+            }
+            return entry.path.hasSuffix("/messages") ? .stream([done]) : .json(#"{"conversation":{"id":"c1"}}"#, status: 201)
+        }, pace: quick)
+        _ = try await chat.ask(ChatQuestion(text: "One"), onChecking: {})
+        #expect(try await chat.startVoice().conversation.id == "c2")
+        _ = try await chat.ask(ChatQuestion(text: "Two"), onChecking: {})
+        #expect(log.paths.last == "POST conversations/c2/messages")
+    }
+
+    /// The sign-in stays, so the phone's own voice can take over.
+    @Test(arguments: [("voice_off", TesseraProblem.Code.voiceOff), ("voice_not_set_up", .voiceNotSetUp)])
+    func saysWhyVoiceCannotStart(code: String, problem: TesseraProblem.Code) async {
+        let chat = TesseraChat(client: client { _ in .json("{\"error\":\"\(code)\",\"message\":\"No voice.\"}", status: 409) }, pace: quick)
+        await #expect(throws: TesseraProblem(code: problem, message: "No voice.")) { try await chat.startVoice() }
+    }
+
     @Test func suggestsTheCreditAfterTwoFailures() async {
         let chat = chat(Log(), [error("failed"), error("failed")])
         _ = try? await chat.ask(ChatQuestion(text: "a")) {}
@@ -307,6 +345,21 @@ private func error(_ code: String) -> StandInServer.Reply {
         #expect(session.isClaudeReady)
         try await session.removeClaudeKey()
         #expect(!session.isClaudeReady && !session.hasAgreedToClaude)
+    }
+
+    /// The voice leaves the phone, so the user is asked first, and again after someone else's sign-in.
+    @Test func liveVoiceNeedsTheERPAndTheUsersChoice() async throws {
+        let withVoice = userJSON.replacingOccurrences(of: "\"has_claude_key\":false", with: "\"has_claude_key\":true")
+            .replacingOccurrences(of: "\"invoice_number_pattern\":null", with: "\"invoice_number_pattern\":null,\"voice\":true")
+        let (session, settings, vault) = session { $0.path == "auth/login" ? .json("{\"token\":\"abc\",\"user\":\(withVoice)}") : .json("{}") }
+        try await session.signIn(erp: "erp.example.com", username: "priya", password: "right", device: "iPhone")
+        #expect(!session.offersLiveVoice)
+        session.agreeToClaude()
+        #expect(session.offersLiveVoice && session.usesLiveVoice == nil)
+        session.useLiveVoice(true)
+        #expect(Session(client: client { _ in .json("{}") }, settings: settings, vault: vault).usesLiveVoice == true)
+        session.signOut()
+        #expect(session.usesLiveVoice == nil && !session.offersLiveVoice)
     }
 
     @Test func deletesEveryConversation() async throws {

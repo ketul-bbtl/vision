@@ -11,6 +11,7 @@
 		A10000000000000000000002 /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000002 /* MWDATCamera */; };
 		A10000000000000000000003 /* MWDATMockDevice in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000003 /* MWDATMockDevice */; };
 		A10000000000000000000004 /* MediaPipeVoice in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000004 /* MediaPipeVoice */; };
+		A10000000000000000000005 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = A20000000000000000000005 /* LiveKit */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -52,6 +53,7 @@
 				A10000000000000000000002 /* MWDATCamera in Frameworks */,
 				A10000000000000000000003 /* MWDATMockDevice in Frameworks */,
 				A10000000000000000000004 /* MediaPipeVoice in Frameworks */,
+				A10000000000000000000005 /* LiveKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -117,6 +119,7 @@
 				A20000000000000000000002 /* MWDATCamera */,
 				A20000000000000000000003 /* MWDATMockDevice */,
 				A20000000000000000000004 /* MediaPipeVoice */,
+				A20000000000000000000005 /* LiveKit */,
 			);
 			productName = Vision;
 			productReference = A40000000000000000000001 /* Vision.app */;
@@ -170,6 +173,7 @@
 			packageReferences = (
 				AE0000000000000000000001 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */,
 				AE0000000000000000000002 /* XCLocalSwiftPackageReference "Packages/MediaPipeVoice" */,
+				AE0000000000000000000003 /* XCRemoteSwiftPackageReference "client-sdk-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A70000000000000000000002 /* Products */;
@@ -406,6 +410,14 @@
 				version = 1.0.1;
 			};
 		};
+		AE0000000000000000000003 /* XCRemoteSwiftPackageReference "client-sdk-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/livekit/client-sdk-swift";
+			requirement = {
+				kind = exactVersion;
+				version = 2.21.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -427,6 +439,11 @@
 		A20000000000000000000004 /* MediaPipeVoice */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = MediaPipeVoice;
+		};
+		A20000000000000000000005 /* LiveKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AE0000000000000000000003 /* XCRemoteSwiftPackageReference "client-sdk-swift" */;
+			productName = LiveKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

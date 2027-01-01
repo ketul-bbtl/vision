@@ -8,6 +8,9 @@ nonisolated struct TesseraUser: Codable, Sendable, Equatable {
         /// "barcode", "invoice", both or neither.
         let lookups: [String]
         let invoiceNumberPattern: String?
+        /// Whether people can talk through LiveKit. Missing in sign-ins from before that, and then the
+        /// saved sign-in must still be readable.
+        var voice: Bool?
     }
 
     let id: Int
@@ -33,6 +36,24 @@ nonisolated struct ChatQuestion: Sendable, Equatable {
     var pictures: [Picture] = []
     /// The same for every try, so Tessera never answers one question twice.
     var id = UUID()
+}
+
+/// Lets the app into one LiveKit room, where the voice service waits.
+nonisolated struct VoicePass: Decodable, Sendable {
+    struct Session: Decodable, Sendable {
+        let id: String
+        let expiresAt: String
+    }
+
+    struct Conversation: Decodable, Sendable { let id: String }
+
+    let session: Session
+    let url: String
+    let token: String
+    let conversation: Conversation
+
+    /// After this the voice service can ask nothing more.
+    var end: Date? { try? Date(session.expiresAt, strategy: .iso8601) }
 }
 
 /// Every call the app makes to Tessera, the company's server. The full description is at
@@ -119,6 +140,15 @@ nonisolated struct TesseraClient: Sendable {
         struct Reply: Decodable { let cancelled: Bool }
         let reply: Reply = try decode(await send("POST", "conversations/\(conversation)/cancel"))
         return reply.cancelled
+    }
+
+    /// Goes on in `conversation`, or begins a new one.
+    func startVoice(in conversation: String?) async throws -> VoicePass {
+        try decode(await send("POST", "voice/sessions", json: conversation.map { ["conversation_id": $0] } ?? [:]))
+    }
+
+    func endVoice(_ session: String) async throws {
+        _ = try await send("DELETE", "voice/sessions/\(session)")
     }
 
     /// Sends one question and returns the whole answer. `onChecking` is called when Claude

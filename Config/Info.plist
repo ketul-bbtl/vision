@@ -71,7 +71,7 @@
 		<string>_bonjour._tcp</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Brainbean Lens listens while the microphone is on, so it can answer you. If you turn on Claude, what it hears is sent as text to get an answer.</string>
+	<string>Brainbean Lens listens while the microphone is on, so it can answer you. If you turn on Claude, what it hears is sent as text to get an answer. If you also choose LiveKit, the sound itself is sent live.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Brainbean Lens turns your spoken questions into text so it can answer them.</string>
 	<key>NSCameraUsageDescription</key>

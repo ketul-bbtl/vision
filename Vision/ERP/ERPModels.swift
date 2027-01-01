@@ -97,4 +97,13 @@ nonisolated protocol ERPService: Sendable {
 
     /// Later questions no longer know about the earlier ones.
     func endConversation() async
+
+    /// Lets the voice service ask in the user's name, in the same conversation.
+    func startVoice() async throws -> VoicePass
+    func endVoice(_ session: String) async
+}
+
+nonisolated extension ERPService {
+    func startVoice() async throws -> VoicePass { throw TesseraProblem(code: .voiceOff, message: "Voice needs a sign-in.") }
+    func endVoice(_: String) async {}
 }

@@ -73,6 +73,13 @@ struct LiveView: View {
         .sheet(isPresented: $isShowingClaude) { ClaudeKeyView() }
         .sheet(isPresented: $isShowingVoice) { VoiceView() }
         .sheet(isPresented: $isTypingCode) { TypeCodeView() }
+        .confirmationDialog("How should the app listen?", isPresented: isAskingForLiveVoice, titleVisibility: .visible) {
+            Button("LiveKit, for noisy places") { model.answerLiveVoiceQuestion(true) }
+            Button("This iPhone only") { model.answerLiveVoiceQuestion(false) }
+            Button("Cancel", role: .cancel) { model.answerLiveVoiceQuestion(nil) }
+        } message: {
+            Text(LiveVoiceNote.question)
+        }
         .onChange(of: model.isAskingForClaude) { _, isAsking in
             guard isAsking else { return }
             model.isAskingForClaude = false
@@ -280,6 +287,11 @@ struct LiveView: View {
         .accessibilityLabel("Options")
         .padding(.trailing, 14)
         .padding(.top, 4)
+    }
+
+    /// Only the buttons answer it. Whoever taps next to it is asked again with the next tap on the microphone.
+    private var isAskingForLiveVoice: Binding<Bool> {
+        Binding(get: { model.isAskingForLiveVoice }, set: { if !$0 { model.isAskingForLiveVoice = false } })
     }
 
     private var speaksAnswers: Binding<Bool> {

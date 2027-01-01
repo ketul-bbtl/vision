@@ -29,7 +29,7 @@ struct Scan: Identifiable {
 }
 
 /// A spoken question and its answer.
-struct Exchange: Equatable {
+nonisolated struct Exchange: Equatable {
     let question: String
     /// Empty while Tessera is working on it.
     var answer: String?
@@ -71,22 +71,29 @@ final class AppModel {
     private(set) var sighting: Sighting?
     private(set) var capture: Capture = .none
     var isMuted = false {
-        didSet { if isMuted { speaker.stop() } }
+        didSet {
+            if isMuted { speaker.stop() }
+            call?.setMuted(isMuted)
+        }
     }
 
     private(set) var isSpeaking = false
     private(set) var microphone: Microphone = .off
-    /// Who has the word, the wearer or the app.
+    /// Who has the word, the wearer or the app, while the phone itself listens.
     private var conversation = Conversation()
+    /// The same while the microphone goes live to the voice service.
+    private var talk = LiveTalk()
     /// The question so far, while it is being asked.
-    var heard: String { conversation.heard }
+    var heard: String { talk.heard.isEmpty ? conversation.heard : talk.heard }
     private(set) var exchange: Exchange?
     /// A short message about the microphone.
     private(set) var notice: String?
     /// Set when a question needs Claude and it is not on yet, so its screen opens.
     var isAskingForClaude = false
+    /// Set when the microphone is turned on for the first time and could go live to LiveKit.
+    var isAskingForLiveVoice = false
     /// How loud the wearer is. Read once per drawn frame, so it is not observed.
-    var voiceLevel: Double { listener.level }
+    var voiceLevel: Double { call?.level ?? listener.level }
     /// When the voice began its latest word. Read once per drawn frame, so it is not observed.
     @ObservationIgnored private(set) var lastWord = Date.distantPast
 
@@ -100,7 +107,7 @@ final class AppModel {
     }
 
     var activity: Activity {
-        if conversation.isWaiting { return .hearing }
+        if conversation.isWaiting || !talk.heard.isEmpty { return .hearing }
         if current?.outcome == .lookingUp || isAwaitingAnswer { return .lookingUp }
         if isSpeaking { return .speaking }
         if glasses.phase == .paused || !glasses.hasPicture { return .paused }
@@ -114,6 +121,20 @@ final class AppModel {
     let voice: VoiceChoice
     @ObservationIgnored private let speaker: Speaker
     @ObservationIgnored private let listener: Listener
+    /// The call with the voice service, while there is one. Then the phone itself does not listen or speak.
+    @ObservationIgnored private var call: LiveVoice?
+    @ObservationIgnored private var pass: VoicePass?
+    /// Ends the last call, and begins the next in time.
+    @ObservationIgnored private var hangUp: Task<Void, Never>?
+    /// The right microphone is open, though the voice service may not listen yet.
+    @ObservationIgnored private var isSoundOpen = false
+    @ObservationIgnored private var newsTask: Task<Void, Never>?
+    @ObservationIgnored private var renewTask: Task<Void, Never>?
+    @ObservationIgnored private var heardTask: Task<Void, Never>?
+    /// When the call broke and was begun again.
+    @ObservationIgnored private var breaks: [Date] = []
+    /// How many pictures the conversation holds since the call began, as Tessera takes no more than 40.
+    @ObservationIgnored private var picturesSent = 0
     @ObservationIgnored private var microphoneTask: Task<Void, Never>?
     @ObservationIgnored private var answerTask: Task<Void, Never>?
     @ObservationIgnored private var checkingTask: Task<Void, Never>?
@@ -182,8 +203,13 @@ final class AppModel {
         voice.warmUp()
         glasses.connect(to: source) { [weak self] in
             guard let self, wantsMicrophone else { return }
-            await openMicrophone(holdingCamera: false)
+            guard !mustAskForLiveVoice else { return isAskingForLiveVoice = true }
+            turnMicrophoneOn(holdingCamera: false)
+            // The camera follows once the microphone has its sound. The voice service can take longer.
+            while microphone != .off, microphone != .on, !isSoundOpen, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
         }
+        // The ERP's settings may have changed since the app was opened.
+        Task { await session.refresh() }
     }
 
     /// Called once the live screen has settled, so the first capture does not race its entrance.
@@ -259,6 +285,7 @@ final class AppModel {
 
     func stopSpeaking() {
         speaker.stop()
+        call?.hush()
     }
 
     /// For the voice page, also while the answers are muted.
@@ -288,17 +315,46 @@ final class AppModel {
     func toggleMicrophone() {
         wantsMicrophone = microphone == .off
         guard wantsMicrophone else { return closeMicrophone() }
+        guard !mustAskForLiveVoice else { return isAskingForLiveVoice = true }
+        turnMicrophoneOn()
+    }
+
+    private func turnMicrophoneOn(holdingCamera: Bool = AudioRoute.isOnBluetooth) {
+        breaks = []
+        microphone = .starting
         let last = microphoneTask
         microphoneTask = Task {
             await last?.value
             guard !Task.isCancelled else { return }
-            await openMicrophone(holdingCamera: AudioRoute.isOnBluetooth)
+            await openMicrophone(holdingCamera: holdingCamera)
         }
     }
 
     private func openMicrophone(holdingCamera: Bool) async {
         microphone = .starting
+        isSoundOpen = false
         notice = nil
+        // The last call still has the sound.
+        await hangUp?.value
+        guard !Task.isCancelled else { return }
+        if session.offersLiveVoice, session.usesLiveVoice == true {
+            do {
+                try await openCall(holdingCamera: holdingCamera)
+                microphone = .on
+                listen()
+                if glasses.phase == .live { show(notice: invitation) }
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                // The phone's own voice goes on in the same conversation.
+            }
+            await hangUp?.value
+            guard !Task.isCancelled else { return }
+        }
+        await openPhonesMicrophone(holdingCamera: holdingCamera, isFallback: session.offersLiveVoice && session.usesLiveVoice == true)
+    }
+
+    private func openPhonesMicrophone(holdingCamera: Bool, isFallback: Bool) async {
         do {
             if holdingCamera {
                 sighting = nil
@@ -309,7 +365,7 @@ final class AppModel {
             try Task.checkCancellation()
             microphone = .on
             listen()
-            if glasses.phase == .live { show(notice: invitation) }
+            if glasses.phase == .live { show(notice: isFallback ? "LiveKit is not available. The phone itself listens now" : invitation) }
         } catch {
             guard !(error is CancellationError) else { return listener.close() }
             closeMicrophone()
@@ -320,17 +376,24 @@ final class AppModel {
     private func closeMicrophone() {
         microphoneTask?.cancel()
         resumeTask?.cancel()
+        endCall()
         listener.close()
         microphone = .off
         video.keepStills(false)
         forgetExchange()
         // It may have been waiting for a voice that nobody listens to any more.
         speaker.carryOn()
+        // Turned off between two calls, when neither of them gives the sound back.
+        guard let last = hangUp else { return }
+        hangUp = Task {
+            await last.value
+            if microphone == .off, AudioRoute.isOpenForTalk { AudioRoute.closeTalk() }
+        }
     }
 
     private var invitation: String {
         // Without echo cancelling the microphone rests while the app speaks.
-        if !listener.hearsWhileSpeaking { return "Microphone is on. Speak when the app is quiet" }
+        if call == nil, !listener.hearsWhileSpeaking { return "Microphone is on. Speak when the app is quiet" }
         if session.isClaudeReady { return "Claude is listening. Say anything" }
         return switch current?.outcome {
         case .found(.product): "Ask about the price, stock or supplier"
@@ -349,6 +412,8 @@ final class AppModel {
     }
 
     private func forgetExchange() {
+        if talk.question != nil || isSpeaking { call?.hush() }
+        talk.forget()
         dropAnswer()
         conversation.startOver()
         heldSpeech = nil
@@ -367,6 +432,7 @@ final class AppModel {
     private func listen() {
         guard microphone == .on else { return }
         video.keepStills(session.isClaudeReady)
+        if let call { return call.expect(Question.vocabulary(for: subject)) }
         guard !isSpeaking || listener.hearsWhileSpeaking else { return }
         listener.listen(for: Question.vocabulary(for: subject))
     }
@@ -457,8 +523,6 @@ final class AppModel {
         var question = ChatQuestion(text: text, scan: current?.code)
         let id = question.id
         let photo = current?.photo
-        let wantsStills = Question.isAboutMovement(text)
-        let wantsPicture = wantsStills || current == nil && Question.isAsking(text) || Question.isAboutTheView(text) || Question.isAboutLooks(text)
         let erp = session.erp
 
         answerTask?.cancel()
@@ -466,13 +530,7 @@ final class AppModel {
         exchange = Exchange(question: text)
         tellWhenSlow(id)
         answerTask = Task {
-            if wantsStills { question.pictures = video.recentStills() }
-            // One still says no more than a picture of now.
-            if question.pictures.count < 2, wantsPicture {
-                var jpeg = await video.picture()
-                if jpeg == nil, let photo { jpeg = VideoOutput.jpeg(of: CIImage(cgImage: photo)) }
-                question.pictures = jpeg.map { [.init(jpeg: $0)] } ?? []
-            }
+            question.pictures = await pictures(for: text, photo: photo)
             let answer: String
             do {
                 answer = try await erp.ask(question) { [weak self] in
@@ -488,6 +546,18 @@ final class AppModel {
             }
             if !Task.isCancelled, waitingFor == id { reply(answer, to: text) }
         }
+    }
+
+    /// What the wearer sees, when that helps.
+    private func pictures(for text: String, photo: CGImage?) async -> [ChatQuestion.Picture] {
+        let wantsStills = Question.isAboutMovement(text)
+        guard wantsStills || current == nil && Question.isAsking(text) || Question.isAboutTheView(text) || Question.isAboutLooks(text) else { return [] }
+        let stills = wantsStills ? video.recentStills() : []
+        // One still says no more than a picture of now.
+        guard stills.count < 2 else { return stills }
+        var jpeg = await video.picture()
+        if jpeg == nil, let photo { jpeg = VideoOutput.jpeg(of: CIImage(cgImage: photo)) }
+        return jpeg.map { [.init(jpeg: $0)] } ?? []
     }
 
     /// People wearing glasses do not see the phone, so a long wait is said out loud, once.
@@ -519,13 +589,20 @@ final class AppModel {
         clearTask?.cancel()
         clearTask = Task {
             try? await Task.sleep(for: delay)
-            if !Task.isCancelled, !isSpeaking, !isAboutToSpeak, exchange == shown { exchange = nil }
+            guard !Task.isCancelled, !isSpeaking, !isAboutToSpeak, exchange == shown else { return }
+            exchange = nil
+            talk.forget()
         }
     }
 
     /// The microphone stays open, so the wearer can interrupt. Only where the app would hear
     /// itself does it rest.
     private func say(_ text: String) {
+        if let call {
+            talk.forget()
+            exchange = nil
+            return call.say(text)
+        }
         // Never talk over the wearer.
         if conversation.isWaiting { return heldSpeech = text }
         if !listener.hearsWhileSpeaking { listener.pause() }
@@ -565,6 +642,176 @@ final class AppModel {
             if exchange?.answer != nil { clearExchange(after: .seconds(4)) }
             // Long enough for the last word to fade from the room.
             resume(after: .milliseconds(250))
+        }
+    }
+
+    // MARK: - Live voice
+
+    private var mustAskForLiveVoice: Bool { session.offersLiveVoice && session.usesLiveVoice == nil }
+
+    /// The answer to the question when the microphone is first turned on. `nil` when the wearer chose
+    /// neither, and then the microphone stays off.
+    func answerLiveVoiceQuestion(_ isOn: Bool?) {
+        isAskingForLiveVoice = false
+        guard let isOn else { return wantsMicrophone = false }
+        session.useLiveVoice(isOn)
+        turnMicrophoneOn()
+    }
+
+    /// From the voice page.
+    func useLiveVoice(_ isOn: Bool) {
+        guard isOn != session.usesLiveVoice else { return }
+        session.useLiveVoice(isOn)
+        guard microphone != .off else { return }
+        closeMicrophone()
+        turnMicrophoneOn()
+    }
+
+    private func openCall(holdingCamera: Bool) async throws {
+        let erp = session.erp
+        let pass = try await erp.startVoice()
+        let (news, feed) = AsyncStream.makeStream(of: LiveTalk.Event.self)
+        let call = LiveVoice { [weak self] in await self?.context(for: $0) ?? LiveContext() } report: { feed.yield($0) }
+        do {
+            try Task.checkCancellation()
+            try await call.join(pass)
+            if holdingCamera {
+                sighting = nil
+                try await glasses.withoutCamera { try await call.openMicrophone() }
+            } else {
+                try await call.openMicrophone()
+            }
+            isSoundOpen = true
+            try await call.waitForService()
+            try Task.checkCancellation()
+        } catch {
+            feed.finish()
+            // The phone's own microphone follows, unless the wearer has turned it off.
+            let isFollowed = !Task.isCancelled
+            hangUp = Task {
+                await call.leave(keepingAudio: isFollowed)
+                await erp.endVoice(pass.session.id)
+            }
+            throw error
+        }
+        call.setMuted(isMuted)
+        self.call = call
+        self.pass = pass
+        talk = LiveTalk()
+        picturesSent = 0
+        // One after another, so that words stay in order. It ends with the call.
+        newsTask = Task { [weak self, weak call] in
+            for await event in news {
+                guard let self, let call, self.call === call else { return }
+                handle(event)
+            }
+        }
+        renewTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled, let self else { return }
+                if mustRenew { return begin(anew: picturesSent >= 30) }
+            }
+        }
+    }
+
+    private func endCall(keepingAudio: Bool = false) {
+        guard let call, let pass else { return }
+        self.call = nil
+        self.pass = nil
+        newsTask?.cancel()
+        renewTask?.cancel()
+        heardTask?.cancel()
+        talk = LiveTalk()
+        isSpeaking = false
+        let erp = session.erp
+        hangUp = Task {
+            await call.leave(keepingAudio: keepingAudio)
+            await erp.endVoice(pass.session.id)
+        }
+    }
+
+    /// A call lasts about an hour. The next one begins while nobody speaks, or a minute before the end.
+    private var mustRenew: Bool {
+        guard let end = pass?.end else { return false }
+        let left = end.timeIntervalSinceNow
+        return left < 60 || (left < 600 || picturesSent >= 30) && talk.isIdle
+    }
+
+    /// Hangs up and calls again, in the same conversation unless that is nearly full.
+    private func begin(anew: Bool = false) {
+        endCall(keepingAudio: true)
+        let erp = session.erp
+        microphoneTask = Task {
+            if anew { await erp.endConversation() }
+            await openMicrophone(holdingCamera: false)
+        }
+    }
+
+    /// The voice service asks what goes with a question, right after the wearer has finished it.
+    private func context(for text: String) async -> LiveContext {
+        clearTask?.cancel()
+        heardTask?.cancel()
+        talk.asks(text)
+        exchange = talk.exchange
+        let photo = current?.photo
+        if let answer = answerFromTheScreen(to: text) { return LiveContext(answer: answer) }
+        let context = LiveContext(scan: current?.code, pictures: await pictures(for: text, photo: photo))
+        picturesSent += context.pictures.count
+        return context
+    }
+
+    /// The same that the phone answers by itself, see `answer`. Everything else goes to Claude.
+    private func answerFromTheScreen(to question: String) -> String? {
+        if Question.isAboutTheView(question) || Question.isAboutMovement(question) { return nil }
+        switch Question.reply(to: question, about: subject) {
+        case .answer(let answer) where !Question.isAboutMore(question, than: subject): return answer
+        case .sayAgain:
+            if let lastAnswer { return lastAnswer }
+            guard let current, case .found(let record) = current.outcome else { return nil }
+            return SpokenAnswer.text(for: record, matches: current.matches)
+        default: return nil
+        }
+    }
+
+    private func handle(_ event: LiveTalk.Event) {
+        talk.take(event)
+        switch event {
+        case .hearing(_, _, let isFinal):
+            heardTask?.cancel()
+            guard isFinal else { return }
+            // "Stop" and the like are never answered.
+            heardTask = Task {
+                try? await Task.sleep(for: .seconds(4))
+                if !Task.isCancelled { talk.forgetHeard() }
+            }
+        case .saying:
+            lastWord = .now
+            guard let now = talk.exchange else { return }
+            clearTask?.cancel()
+            exchange = now
+            if let answer = now.answer { lastAnswer = answer }
+        case .turn(let turn):
+            isSpeaking = turn == .speaking
+            // Without an answer, it was stopped.
+            if turn == .listening { clearExchange(after: .seconds(4)) }
+        case .ended(.closed) where talk.wasSilent():
+            // Asked for again by hand, because a call is paid by the minute.
+            closeMicrophone()
+            show(notice: "Microphone is off, because nobody spoke. Tap it to talk again")
+        case .ended:
+            breaks = breaks.filter { Date.now.timeIntervalSince($0) < 300 } + [.now]
+            guard breaks.count < 4 else {
+                // It keeps breaking, so the phone itself listens until the microphone is turned on again.
+                endCall(keepingAudio: true)
+                microphoneTask = Task {
+                    await hangUp?.value
+                    guard !Task.isCancelled else { return }
+                    await openPhonesMicrophone(holdingCamera: false, isFallback: true)
+                }
+                return
+            }
+            begin()
         }
     }
 
