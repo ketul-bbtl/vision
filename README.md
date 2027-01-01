@@ -105,14 +105,20 @@ when every word fits such a question (`Question.isAboutMore`), so "tell me about
   of a second. Then the words decide: a question is answered, and "stop" ends the answer without asking Claude. After "okay",
   or two seconds without any words, the app goes on where it stopped.
 - `VoiceGate` learns how loud the app's own voice is in the microphone, and how loud the wearer is. Apple's sound check
-  (`SoundAnalysis`) tells a voice from a machine. It only runs while the app speaks or is about to. People talking nearby can
-  stop the app once. After that it knows how loud they are.
+  (`SoundAnalysis`) tells a voice from a machine. It runs all the time the microphone is on, which costs some battery. People
+  talking nearby can stop the app once. After that it knows how loud they are.
+- While the app is quiet or waits for an answer, words only count when the sound check heard a voice and the recogniser is
+  fairly sure of them (`isSaidByAPerson` in `Listener.swift`). To find better limits, filter the iPhone's log in Console on
+  the category `listen`, with debug messages on: it says what was left out and why, but never the words.
 - This needs Apple's voice processing, which only works well when the voice is played through the microphone's own engine.
   Where an iPhone or a headset refuses it and the sound is not at the ear, the microphone rests while the app speaks. The
   app then says "Speak when the app is quiet" when the microphone is turned on.
 - A question ends after 0.7 seconds without voice or new words. After "tell me about the" it is 2.5 seconds. If the wearer
-  goes on within ten seconds and has not heard any of the answer yet, both parts become one question. Once some of it was
-  heard, only words that go on with the question do that, such as "in Mumbai" or "only cash".
+  goes on within ten seconds and has not heard any of the answer yet, both parts become one question: up to four words, or
+  more if they go on with the question or correct it. Once some of it was heard, only words that go on with the question do
+  that, such as "in Mumbai" or "only cash".
+- While an answer is on its way, other talk that asks and wants nothing (`TurnTaking.isOnlyTalk`) is left out, and the
+  question keeps its answer. A new question or a request such as "open the invoice" takes its place.
 - The times are close to the defaults of [LiveKit](https://docs.livekit.io/reference/agents/turn-handling-options/) and
   [Pipecat](https://docs.pipecat.ai/api-reference/server/utilities/turn-management/user-turn-strategies). Both need a voice
   server of their own, so none of their code is used.
@@ -180,8 +186,9 @@ that hums. Heart itself needs a real iPhone. `-heart-work 0.7` makes the stand-i
 Tessera asks Claude, with the user's own Claude key. **Turn on Claude** says what is sent, asks for agreement and sends
 the key to Tessera, which checks it and keeps it. The key is not kept on the iPhone, and never belongs in the code.
 
-- With Claude on, everything the microphone hears is sent, greetings and talk nearby included. Tessera and Claude decide what
-  to reply. The app only keeps back machine noise, sentences of more than 80 words, and what it can answer from the record.
+- With Claude on, what people say near the microphone is sent, greetings and talk nearby included. Tessera and Claude decide
+  what to reply. The app keeps back words without a voice or that are mostly guessed, talk while an answer is on its way,
+  sentences of more than 80 words, and what it can answer from the record.
 - It goes with the scanned code. Pictures go only with questions about what is in view, how something looks, or when
   nothing has been scanned (`Question.isAboutTheView`, `isAboutLooks`, `isAsking`).
 - "What did I just move?" sends up to eight stills from the last seconds (`Question.isAboutMovement`). They are only kept in

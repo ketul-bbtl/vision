@@ -22,7 +22,7 @@ Please try:
 2. Check that the stock, price and amounts match your ERP.
 3. Label torn? Tap the three dots, then "Type a code".
 4. Turn on the microphone and ask "How many are in stock?" or "How much do we have to pay?"
-5. Tap "Turn on Claude", read the page and add your Claude key. Then say "Hello, how are you?" and ask "When did we last buy this?" and "What is this?" Turn the microphone off when you are not asking, because Claude replies to everything it hears.
+5. Tap "Turn on Claude", read the page and add your Claude key. Then say "Hello, how are you?" and ask "When did we last buy this?" and "What is this?" Turn the microphone off when you are not asking, because Claude can also reply to people talking nearby.
 6. Ask something with a long answer, such as "What is today's sales?", and ask a second question while the app is speaking. It should be quiet at once and answer the new question. Say "stop" and it should only be quiet. Say "okay" and it should go on. Does it ever stop when nobody speaks?
 7. Say a long question slowly, with a short stop in the middle, such as "Tell me about the ... president of India". Ask "How's today's sales?" Is the text on the screen what you said?
 8. On Wi-Fi, tap "Natural voice" on the first screen and download Heart (295 MB). Listen to a few answers. Does it start quickly? Does it say names and amounts correctly? Does the iPhone voice ever speak instead? Then open "Voice" and tell us what it says under Heart, and which iPhone you have.

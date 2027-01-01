@@ -12,6 +12,10 @@ import os
 /// An interruption begins with a voice over the app's own (`VoiceGate`), and the app is quiet at
 /// once. Then the words decide: a question is answered, and after "okay" or nothing at all the app
 /// goes on where it stopped.
+///
+/// While the app is quiet or waits for an answer, words alone are not enough either: in the noise of a
+/// workshop the recogniser finds some where nobody speaks. There has to be a voice (`VoiceCheck`), and
+/// the recogniser has to be fairly sure of them.
 nonisolated final class Listener: @unchecked Sendable {
     enum Event: Sendable, Equatable {
         /// Someone speaks over the app. There are no words yet.
@@ -46,6 +50,10 @@ nonisolated final class Listener: @unchecked Sendable {
     private static let onset: TimeInterval = 0.2
     /// How long words can be on their way from the microphone.
     private static let delay: TimeInterval = 2.5
+
+    /// How sure the recogniser has to be of words while the app is quiet. Names and codes get low marks
+    /// too, so only what is mostly guessed is left out.
+    private static let leastConfidence = 0.35
 
     /// How long a voice may go without a single word coming back. Doubles with each try, so a
     /// noisy room does not cause one restart after another.
@@ -106,6 +114,7 @@ nonisolated final class Listener: @unchecked Sendable {
     private let loudness = Mutex(0.0)
     private let flow = OSAllocatedUnfairLock(uncheckedState: Flow())
     private let check = VoiceCheck()
+    private static let log = Logger(subsystem: "in.brainbean.vision", category: "listen")
 
     // Only touched on `queue`.
     private var isOpen = false
@@ -135,6 +144,12 @@ nonisolated final class Listener: @unchecked Sendable {
     /// The oldest sound in this round, and the earliest that the first words can have been said.
     private var soundBegan = ContinuousClock.now
     private var wordsBegan = ContinuousClock.now
+    /// The same when the sound was given to the recogniser only later, such as for the second time.
+    private var wordsBeganAtFirst = ContinuousClock.now
+    /// How much of that older sound this round began with.
+    private var olderSound: TimeInterval = 0
+    /// How sure the recogniser is of the words of this round, if it says so.
+    private var confidence: Double?
     /// The first words came while the app spoke or was about to, and whether they can be its own.
     private var isOverApp = false
     private var canBeEcho = false
@@ -234,6 +249,7 @@ nonisolated final class Listener: @unchecked Sendable {
             isOpen = false
             app = .quiet
             script = Script()
+            check.startOver()
             flow.withLockUnchecked { $0.gate.appIsQuiet() }
             loudness.withLock { $0 = 0 }
         }
@@ -297,9 +313,12 @@ nonisolated final class Listener: @unchecked Sendable {
         loudness.withLock { $0 = max(min(max((level + 50) / 35, 0), 1), $0 * 0.8) }
         let canBeVoice = check.isVoice
         let pieces = buffer.pieces(of: 0.02)
-        let (isGuarding, isNoticed) = flow.withLockUnchecked { flow in
+        let isNoticed = flow.withLockUnchecked { flow in
             var isNoticed = false
-            for piece in pieces where flow.gate.add(piece.level, for: piece.length, canBeVoice: canBeVoice) { isNoticed = true }
+            // While the app is quiet, this only tells when the wearer stops. Loudness does that without
+            // delay, and noise that hides the voice for a moment must not cut a question short.
+            let checked = flow.gate.isGuarding ? canBeVoice : nil
+            for piece in pieces where flow.gate.add(piece.level, for: piece.length, canBeVoice: checked) { isNoticed = true }
             let isVoice = flow.gate.isVoice
             if isVoice || isNoticed {
                 let now = ContinuousClock.now
@@ -314,10 +333,10 @@ nonisolated final class Listener: @unchecked Sendable {
             } else if flow.isOpen {
                 flow.gap.add(buffer, isVoice: isVoice)
             }
-            return (flow.gate.isGuarding, isNoticed)
+            return isNoticed
         }
-        // Only needed to tell a voice from a noise while the app speaks. It costs some battery.
-        if isGuarding { check.add(buffer) }
+        // All the time, although it costs some battery: words without a voice are not for the app.
+        check.add(buffer)
         if isNoticed { queue.async { [weak self] in self?.noticeVoice() } }
     }
 
@@ -387,6 +406,7 @@ nonisolated final class Listener: @unchecked Sendable {
             return length
         }
         soundBegan = start - .seconds(length)
+        olderSound = length
         watch(id)
 
         // Apple's servers end a request after a minute. Start afresh before that.
@@ -418,6 +438,7 @@ nonisolated final class Listener: @unchecked Sendable {
         words = ""
         echoed = ""
         reported = ""
+        confidence = nil
         isEnding = false
         flow.withLockUnchecked {
             $0.recognition = nil
@@ -429,6 +450,7 @@ nonisolated final class Listener: @unchecked Sendable {
 
     private func take(_ news: Heard, in id: Int, since start: ContinuousClock.Instant) {
         guard id == round else { return }
+        if let confidence = news.confidence { self.confidence = confidence }
         if let text = news.text, !text.isEmpty, text != latest {
             failures = 0
             retries = 0
@@ -470,6 +492,7 @@ nonisolated final class Listener: @unchecked Sendable {
         let now = ContinuousClock.now
         if latest.isEmpty {
             wordsBegan = max(soundBegan, now - .seconds(Self.delay))
+            wordsBeganAtFirst = max(soundBegan, now - .seconds(Self.delay + olderSound))
             isOverApp = app != .quiet || soundBegan < appEnded && now - appEnded < .seconds(Self.delay)
             canBeEcho = isOverApp && !AudioRoute.isAtTheEar
         }
@@ -497,14 +520,29 @@ nonisolated final class Listener: @unchecked Sendable {
         // Nobody was noticed, not even since the app is quiet. So it is an echo, unless the words leave
         // no doubt. Each new word can show that.
         if canBeEcho, !hasVoice, !isClear || atTheEnd && !TurnTaking.isFull(words) { return false }
+        guard isOverApp else { return isSaidByAPerson(atTheEnd: atTheEnd) }
         if !reported.isEmpty { return true }
-        guard isOverApp else { return true }
         // "Yes" after the app's last word is an answer. Before that it only shows that someone listens.
         if TurnTaking.isOnlyNod(words) { return app == .quiet && hasVoice && flow.withLockUnchecked { $0.voiceBegan } > appEnded }
         if app == .quiet || TurnTaking.isInterruption(words) { return true }
         // The app has stopped for this voice, so one word can be enough. Next to an echo it may be
         // a piece of that, unless it makes sense by itself.
         return noticed != nil && (TurnTaking.isShortQuestion(words) || atTheEnd && own == latest)
+    }
+
+    /// Whether someone said the words of this round, and not a machine, while the app was quiet.
+    private func isSaidByAPerson(atTheEnd: Bool) -> Bool {
+        // What is on screen already stays there until the end of the sentence decides.
+        if !atTheEnd, !reported.isEmpty { return true }
+        // Without an answer from the check the words have to be enough, as some iPhones may not have it.
+        let heardVoice = check.heardVoice(since: wordsBeganAtFirst)
+        let isSaid = heardVoice != false && (!atTheEnd || confidence ?? 1 >= Self.leastConfidence)
+        // For finding the right limits on a real iPhone. Never the words themselves.
+        if atTheEnd {
+            let (voice, confidence) = (heardVoice.map { $0 ? "yes" : "no" } ?? "unknown", confidence ?? -1)
+            Self.log.debug("Words while quiet. Voice: \(voice, privacy: .public), confidence: \(confidence), taken: \(isSaid)")
+        }
+        return isSaid
     }
 
     private func tell() {
@@ -580,17 +618,7 @@ nonisolated final class Listener: @unchecked Sendable {
     func appWillSpeak() {
         queue.async { [self] in
             if app == .quiet { app = .preparing }
-            var recent = flow.withLockUnchecked { flow in
-                flow.gate.appWillSpeak()
-                return flow.recent
-            }
-            // So that it knows at once what it hears, and not only after a second.
-            recent.keep(1.1)
-            var time = ContinuousClock.now - .seconds(recent.length)
-            for buffer in recent.sound {
-                time += .seconds(buffer.length)
-                check.add(buffer, from: time)
-            }
+            flow.withLockUnchecked { $0.gate.appWillSpeak() }
         }
     }
 
@@ -630,7 +658,6 @@ nonisolated final class Listener: @unchecked Sendable {
             }
             app = .quiet
             flow.withLockUnchecked { $0.gate.appIsQuiet() }
-            check.startOver()
         }
     }
 
@@ -700,6 +727,9 @@ nonisolated final class Listener: @unchecked Sendable {
 
     /// For tests, without the phone's audio.
     func openWithoutSound() { queue.async { [self] in isOpen = true } }
+
+    /// The check needs a moment until it can tell a voice from a noise.
+    var tellsVoices: Bool { check.isVoice != nil }
 
     /// While true the real microphone is ignored.
     private let isRehearsing = Mutex(false)

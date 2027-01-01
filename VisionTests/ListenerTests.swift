@@ -11,9 +11,9 @@ private nonisolated final class StandInRecogniser: Sendable {
         let text = Mutex("")
         init(_ heard: @escaping @Sendable (Heard) -> Void) { self.heard = heard }
 
-        func say(_ words: String) {
+        func say(_ words: String, confidence: Double?) {
             text.withLock { $0 = words }
-            heard(Heard(text: words))
+            heard(Heard(text: words, confidence: confidence))
         }
         func append(_: AVAudioPCMBuffer) {}
         func end() { heard(Heard(text: text.withLock { $0 }, isLast: true)) }
@@ -30,7 +30,7 @@ private nonisolated final class StandInRecogniser: Sendable {
     }
 
     /// All words since this round began, as Apple's recogniser gives them.
-    func hears(_ words: String) { rounds.withLock { $0.last }?.say(words) }
+    func hears(_ words: String, confidence: Double? = nil) { rounds.withLock { $0.last }?.say(words, confidence: confidence) }
 }
 
 /// The whole way from the microphone to the question, with real voices and at real speed.
@@ -60,6 +60,9 @@ private nonisolated final class StandInRecogniser: Sendable {
             listener.appSays(text, length: 6)
             try? await Task.sleep(for: .seconds(2))
         }
+
+        /// Apple's check has listened long enough to tell a voice from a noise.
+        func canTellVoices() async -> Bool { await wait(for: 20) { listener.tellsVoices } }
 
         func close() {
             microphone.stop()
@@ -180,9 +183,40 @@ private nonisolated final class StandInRecogniser: Sendable {
         #expect(await wait(for: 3) { setup.question == "What is yesterday's sales" })
     }
 
-    @Test func waitsForTheRestOfASentence() async {
+    /// In the noise of a workshop the recogniser finds words where nobody speaks.
+    @Test func wordsWithoutAVoiceAreNoQuestion() async throws {
+        let sound = try await voice("What is today's sales?")
         let setup = await Setup()
         defer { setup.close() }
+        #expect(await setup.canTellVoices())
+        try? await Task.sleep(for: .seconds(1))
+        setup.recogniser.hears("What is the valve today")
+        try? await Task.sleep(for: .seconds(2))
+        #expect(setup.all.isEmpty)
+        // It still hears whoever speaks next.
+        await setup.microphone.say(sound)
+        setup.recogniser.hears("What is today's sales")
+        #expect(await wait(for: 3) { setup.question == "What is today's sales" })
+    }
+
+    @Test func wordsThatAreMostlyGuessedAreNoQuestion() async throws {
+        let sound = try await voice("What is today's sales?")
+        let setup = await Setup()
+        defer { setup.close() }
+        await setup.microphone.say(sound)
+        setup.recogniser.hears("Water day sale", confidence: 0.2)
+        #expect(await wait(for: 3) { setup.all.last == .hearing("") })
+        #expect(setup.question == nil)
+        await setup.microphone.say(sound)
+        setup.recogniser.hears("What is today's sales", confidence: 0.8)
+        #expect(await wait(for: 3) { setup.question == "What is today's sales" })
+    }
+
+    @Test func waitsForTheRestOfASentence() async throws {
+        let sound = try await voice("Tell me about the")
+        let setup = await Setup()
+        defer { setup.close() }
+        await setup.microphone.say(sound)
         setup.recogniser.hears("Tell me about the")
         try? await Task.sleep(for: .seconds(1.8))
         #expect(setup.question == nil)
@@ -190,18 +224,22 @@ private nonisolated final class StandInRecogniser: Sendable {
         #expect(await wait(for: 3) { setup.question == "Tell me about the President of India." })
     }
 
-    @Test func waitsALittleWhenItMayGoOn() async {
+    @Test func waitsALittleWhenItMayGoOn() async throws {
+        let sound = try await voice("Tell me about that.")
         let setup = await Setup()
         defer { setup.close() }
+        await setup.microphone.say(sound)
         setup.recogniser.hears("Tell me about that")
         try? await Task.sleep(for: .seconds(1.2))
         #expect(setup.question == nil)
         #expect(await wait(for: 2) { setup.question == "Tell me about that" })
     }
 
-    @Test func aWholeQuestionIsAnsweredSoon() async {
+    @Test func aWholeQuestionIsAnsweredSoon() async throws {
+        let sound = try await voice("How's the stock?")
         let setup = await Setup()
         defer { setup.close() }
+        await setup.microphone.say(sound)
         setup.recogniser.hears("house the stock")
         let asked = ContinuousClock.now
         #expect(await wait(for: 2) { setup.question == "How's the stock" })

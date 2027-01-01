@@ -253,10 +253,24 @@ nonisolated struct VoiceGate {
     }
 }
 
-/// Apple's sound classifier, asked only whether there is a voice. It runs on the iPhone.
+/// Apple's sound classifier, asked only whether there is a voice. It runs on the iPhone, all the
+/// time while the microphone is on.
 nonisolated final class VoiceCheck: NSObject, SNResultsObserving, @unchecked Sendable {
+    /// Surely a voice, so the app stops for it.
+    private static let sure = 0.5
+    /// Perhaps one, in noise or in a word as short as "okay". Enough to believe words that were heard.
+    private static let likely = 0.3
+
+    private struct Findings {
+        var latest: (isVoice: Bool, time: ContinuousClock.Instant)?
+        /// When there was last perhaps a voice.
+        var lastVoice: ContinuousClock.Instant?
+        /// The first answer since it began to listen without a break.
+        var first: ContinuousClock.Instant?
+    }
+
     private let queue = DispatchQueue(label: "vision.voicecheck", qos: .userInitiated)
-    private let latest = Mutex<(isVoice: Bool, time: ContinuousClock.Instant)?>(nil)
+    private let findings = Mutex(Findings())
 
     // Only touched on `queue`.
     private var analyzer: SNAudioStreamAnalyzer?
@@ -267,9 +281,20 @@ nonisolated final class VoiceCheck: NSObject, SNResultsObserving, @unchecked Sen
 
     /// `nil` when it has not heard enough yet, or does not work here.
     var isVoice: Bool? {
-        latest.withLock { latest in
-            guard let latest, ContinuousClock.now - latest.time < .milliseconds(600) else { return nil }
+        findings.withLock { findings in
+            guard let latest = findings.latest, ContinuousClock.now - latest.time < .milliseconds(600) else { return nil }
             return latest.isVoice
+        }
+    }
+
+    /// Whether there was perhaps a voice at some moment since then. `nil` when it has not listened
+    /// all that time, or does not work here.
+    func heardVoice(since time: ContinuousClock.Instant) -> Bool? {
+        findings.withLock { findings in
+            if let voice = findings.lastVoice, voice >= time { return true }
+            guard let latest = findings.latest, ContinuousClock.now - latest.time < .seconds(1),
+                  let first = findings.first, first <= time + .seconds(1) else { return nil }
+            return false
         }
     }
 
@@ -295,18 +320,21 @@ nonisolated final class VoiceCheck: NSObject, SNResultsObserving, @unchecked Sen
                 analyzer = new
                 format = buffer.format
                 position = 0
-                began = time - .seconds(buffer.length)
+                findings.withLock { $0.first = nil }
             }
+            // Reckoned anew each time. The sound can stop for a while, such as for a call, and its
+            // clock is not quite this one.
+            began = time - .seconds(Double(position) / buffer.format.sampleRate + buffer.length)
             analyzer?.analyze(buffer, atAudioFramePosition: position)
             position += AVAudioFramePosition(buffer.frameLength)
         }
     }
 
-    /// Forgets what it has heard. Call when the sound stops for a while.
+    /// Forgets what it has heard. Call when the microphone is turned off.
     func startOver() {
         queue.async { [self] in
             analyzer = nil
-            latest.withLock { $0 = nil }
+            findings.withLock { $0 = Findings() }
         }
     }
 
@@ -325,7 +353,11 @@ nonisolated final class VoiceCheck: NSObject, SNResultsObserving, @unchecked Sen
         let confidence = result.classification(forIdentifier: "speech")?.confidence ?? 0
         // Called while it analyses, so on `queue`.
         let time = began + .seconds(result.timeRange.end.seconds)
-        latest.withLock { $0 = (confidence > 0.5, time) }
+        findings.withLock { findings in
+            findings.latest = (confidence > Self.sure, time)
+            if confidence > Self.likely { findings.lastVoice = time }
+            findings.first = findings.first ?? time
+        }
     }
 }
 

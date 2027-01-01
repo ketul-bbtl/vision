@@ -14,8 +14,32 @@ nonisolated protocol Recognition: Sendable {
 
 nonisolated struct Heard: Sendable {
     var text: String?
+    /// How sure the recogniser is of these words, from 0 to 1. `nil` when it does not say, which is
+    /// usual before the sentence is finished.
+    var confidence: Double?
     var isLast = false
     var hasFailed = false
+}
+
+/// How sure a recogniser is of several pieces together. Longer pieces count for more.
+nonisolated struct Confidence {
+    private var sum = 0.0
+    private var words = 0
+
+    var mean: Double? { words > 0 ? sum / Double(words) : nil }
+
+    mutating func add(_ confidence: Double, for text: String) {
+        let count = HeardText.words(text).count
+        sum += confidence * Double(count)
+        words += count
+    }
+
+    static func + (one: Confidence, other: Confidence) -> Confidence {
+        var both = one
+        both.sum += other.sum
+        both.words += other.words
+        return both
+    }
 }
 
 /// Puts together what the older recogniser says in parts.
@@ -82,7 +106,12 @@ nonisolated final class ClassicRecognition: Recognition, @unchecked Sendable {
                 // Only known at the end of a part.
                 transcript.withLock { $0.add(result.bestTranscription.formattedString, endsPart: result.speechRecognitionMetadata != nil) }
             }
-            heard(Heard(text: text, isLast: result?.isFinal ?? false, hasFailed: error != nil))
+            var confidence = Confidence()
+            // 0 only means that it does not know yet.
+            for segment in result?.bestTranscription.segments ?? [] where segment.confidence > 0 {
+                confidence.add(Double(segment.confidence), for: segment.substring)
+            }
+            heard(Heard(text: text, confidence: confidence.mean, isLast: result?.isFinal ?? false, hasFailed: error != nil))
         }
     }
 
@@ -108,7 +137,9 @@ nonisolated final class NewRecognition: Recognition, @unchecked Sendable {
 
         private static func module(for locale: Locale) -> any SpeechModule {
             if isStandIn { return DictationTranscriber(locale: locale, preset: .progressiveShortDictation) }
-            return SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
+            var preset = SpeechTranscriber.Preset.progressiveTranscription
+            preset.attributeOptions.insert(.transcriptionConfidence)
+            return SpeechTranscriber(locale: locale, preset: preset)
         }
 
         /// The simulator has no speech model. This one only proves that sound and words get through.
@@ -185,12 +216,25 @@ nonisolated final class NewRecognition: Recognition, @unchecked Sendable {
         _ results: Results, text: (Results.Element) -> AttributedString, heard: @Sendable (Heard) -> Void
     ) async throws where Results.Element: SpeechModuleResult {
         var finished = ""
+        var confidence = Confidence()
         for try await result in results {
-            let part = String(text(result).characters)
-            if result.isFinal { finished += part }
-            heard(Heard(text: (result.isFinal ? finished : finished + part).trimmed))
+            let part = String(text(result).characters), confidenceOfPart = Self.confidence(in: text(result))
+            heard(Heard(text: (finished + part).trimmed, confidence: (confidence + confidenceOfPart).mean))
+            if result.isFinal {
+                finished += part
+                confidence = confidence + confidenceOfPart
+            }
         }
-        heard(Heard(text: finished.trimmed, isLast: true))
+        heard(Heard(text: finished.trimmed, confidence: confidence.mean, isLast: true))
+    }
+
+    private static func confidence(in text: AttributedString) -> Confidence {
+        var all = Confidence()
+        for run in text.runs {
+            guard let confidence = run[AttributeScopes.SpeechAttributes.ConfidenceAttribute.self] else { continue }
+            all.add(Double(confidence), for: String(text[run.range].characters))
+        }
+        return all
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {

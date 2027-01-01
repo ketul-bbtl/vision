@@ -14,7 +14,7 @@ nonisolated struct Conversation {
     enum Step: Equatable {
         /// Be quiet at once, but keep the place.
         case hold
-        /// It was nothing, or only "okay".
+        /// It was nothing, only "okay", or talk that was not for the app.
         case carryOn
         /// The wearer said "stop", so there is nothing to answer.
         case beQuiet
@@ -57,6 +57,8 @@ nonisolated struct Conversation {
                 question = nil
                 return .beQuiet
             }
+            // The first question keeps its answer, which is on its way already.
+            if self.app == .working, question != nil, !goesOn(with: words), TurnTaking.isOnlyTalk(words) { return .carryOn }
             let all = whole(words)
             question = all
             askedAt = now
@@ -77,7 +79,13 @@ nonisolated struct Conversation {
 
     /// With the first part of the question, if this is the second.
     private func whole(_ words: String) -> String {
-        guard let question, TurnTaking.belongsTogether(question, words, pause: spokeAgainAt.timeIntervalSince(askedAt), isAnswered: app != .working) else { return words }
+        guard let question, goesOn(with: words) else { return words }
         return HeardText.joined(question, words)
+    }
+
+    /// Whether these words are more of the last question.
+    private func goesOn(with words: String) -> Bool {
+        guard let question else { return false }
+        return TurnTaking.belongsTogether(question, words, pause: spokeAgainAt.timeIntervalSince(askedAt), isAnswered: app != .working)
     }
 }

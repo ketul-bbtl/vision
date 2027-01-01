@@ -137,7 +137,8 @@ nonisolated enum TurnTaking {
     /// Two parts of one question, because the wearer stopped for a moment in the middle.
     /// - Parameter pause: From the end of the first to the start of the second.
     /// - Parameter isAnswered: Some of the answer was heard. Then "good" is about the answer. Before
-    ///   that, whatever comes is still about the question, and the first part alone is never answered.
+    ///   that, a few words more are still about the question. Longer ones have to go on with it or
+    ///   correct it, because people nearby talk too.
     static func belongsTogether(_ first: String, _ second: String, pause: TimeInterval, isAnswered: Bool) -> Bool {
         guard pause < 10, let end = HeardText.words(first).last, let start = HeardText.words(second).first else { return false }
         let isNewQuestion = Question.standsAlone(second)
@@ -145,8 +146,28 @@ nonisolated enum TurnTaking {
         if isUnfinished(first) { return !isNewQuestion || !isAnswered && !articles.contains(end) }
         // "And who is the biggest customer" asks for both.
         if isNewQuestion { return !isAnswered && start == "and" }
-        return !isAnswered || details.contains(start) || links.contains(start) || goesOn(with: start) && pause < (mayGoOn(first) ? 6 : 3)
+        if !isAnswered { return HeardText.words(second).count <= 4 || goesOn(with: start) || isCorrection(second) }
+        return details.contains(start) || links.contains(start) || goesOn(with: start) && pause < (mayGoOn(first) ? 6 : 3)
     }
+
+    /// "I meant the blue one", said before there was an answer.
+    private static func isCorrection(_ words: String) -> Bool {
+        HeardText.words(withoutNods(words)).first.map { corrections.contains($0) || calls.contains($0) } ?? false
+    }
+
+    /// Neither asks nor wants anything, so while an answer is on its way it is no reason to drop that.
+    static func isOnlyTalk(_ words: String) -> Bool {
+        let list = HeardText.words(withoutNods(words)).drop { $0 == "please" }
+        guard let first = list.first else { return true }
+        return !Question.isAsking(words) && !calls.contains(first) && !requests.contains(first) && !(list.count <= 3 && isShortQuestion(words))
+    }
+
+    private static let corrections: Set<String> = ["actually", "meant", "mean", "instead", "rather", "make"]
+    /// Claude can also do things, such as open a page of the ERP.
+    private static let requests: Set<String> = [
+        "open", "close", "go", "add", "create", "make", "new", "delete", "remove", "change", "update", "edit", "fill", "set", "save", "press", "click", "scroll", "send", "print",
+        "find", "search", "look", "check", "list", "get", "take", "count", "calculate", "translate", "say", "read", "tell", "show", "give", "want", "need", "let",
+    ]
 
     /// "Only cash" says more about a question, and nothing about its answer.
     private static let details: Set<String> = ["and", "or", "only", "since", "until", "before", "after", "during", "without", "including", "per", "as"]

@@ -89,6 +89,21 @@ import Testing
         #expect(!TurnTaking.belongsTogether("how many", "what is the price", pause: 4, isAnswered: true))
     }
 
+    @Test(arguments: [
+        ("he said the truck comes in the morning", true), ("I think they went for lunch", true), ("yeah okay", true), ("Mumbai branch", true),
+        ("who is the biggest customer", false), ("open the page of Acme Traders", false), ("please delete the last payment", false), ("I want the one from yesterday", false),
+        ("no the other one from Mumbai", false), ("price", false),
+    ])
+    func knowsTalkThatWantsNothing(words: String, isTalk: Bool) {
+        #expect(TurnTaking.isOnlyTalk(words) == isTalk)
+    }
+
+    @Test func aCorrectionBelongsToTheQuestionAndLongTalkDoesNot() {
+        #expect(TurnTaking.belongsTogether("what is the price", "I meant the blue one from last week", pause: 3, isAnswered: false))
+        #expect(TurnTaking.belongsTogether("what is the price", "no the other one on the left", pause: 3, isAnswered: false))
+        #expect(!TurnTaking.belongsTogether("what is the price", "he said the truck comes tomorrow", pause: 3, isAnswered: false))
+    }
+
     /// Claude can need a while. What comes in that time would make no sense to it without the first part.
     @Test(arguments: ["in Mumbai", "Mumbai branch", "and who is the biggest customer"])
     func moreWordsBeforeTheAnswerAreStillTheSameQuestion(words: String) {
@@ -153,6 +168,26 @@ import Testing
         #expect(talk.hear(.question("Who is the supplier"), while: .speaking, at: start + 1) == .answer("Who is the supplier"))
         // Much later "in Mumbai" is no second part.
         #expect(talk.hear(.question("In Mumbai"), while: .quiet, at: start + 20) == .answer("In Mumbai"))
+    }
+
+    /// Without this every word nearby would cancel the question and ask another one.
+    @Test func talkNearbyDoesNotDropTheAnswer() {
+        var talk = Conversation()
+        _ = talk.hear(.question("What is today's sales"), while: .quiet, at: start)
+        #expect(talk.hear(.hearing("He said the truck"), while: .working, at: start + 2) == .hold)
+        #expect(talk.hear(.question("He said the truck comes in the morning"), while: .working, at: start + 4) == .carryOn)
+        #expect(!talk.isWaiting && talk.heard.isEmpty)
+        // A few words are only part of the question while they come soon enough.
+        #expect(talk.hear(.question("Mumbai branch"), while: .working, at: start + 15) == .carryOn)
+        // The wearer can still change their mind.
+        #expect(talk.hear(.question("Open the page of Acme"), while: .working, at: start + 16) == .answer("Open the page of Acme"))
+    }
+
+    @Test func theQuestionCanGoOnAfterTalkNearby() {
+        var talk = Conversation()
+        _ = talk.hear(.question("What is today's sales"), while: .quiet, at: start)
+        _ = talk.hear(.question("He said the truck comes in the morning"), while: .working, at: start + 2)
+        #expect(talk.hear(.question("In Mumbai"), while: .working, at: start + 5) == .answer("What is today's sales in Mumbai"))
     }
 
     @Test func aNewPictureStartsOver() {
