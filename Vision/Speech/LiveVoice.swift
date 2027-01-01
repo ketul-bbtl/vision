@@ -167,7 +167,8 @@ nonisolated final class LiveVoice: NSObject, RoomDelegate, @unchecked Sendable {
         let context = await context(asked.question)
         if let answer = context.answer { return Self.json(["answer": answer]) }
         // The question waits for no more than this answer. The pictures follow.
-        Task { await send(context.pictures, for: asked.id, to: call.callerIdentity) }
+        let service = call.callerIdentity
+        Task { await send(context.pictures, for: asked.id, to: service) }
         return Self.json(["scan": context.scan.map { $0.sent as Any } ?? NSNull(), "pictures": context.pictures.count])
     }
 
