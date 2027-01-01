@@ -14,37 +14,47 @@ struct SignInView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Sign in with your\nERP account.")
-                    .font(.title.weight(.semibold))
+            VStack(spacing: 0) {
+                // The keyboard needs the room more.
+                if field == nil {
+                    Orb()
+                        .scaleEffect(0.72)
+                        .frame(width: 190, height: 190)
+                        .padding(.bottom, 24)
+                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                }
+                Text("Talk to your ERP")
+                    .font(.largeTitle.weight(.bold))
                     .foregroundStyle(Color.ink)
-                Text("Use the same address, user name and password as in your ERP.")
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Sign in the same way as in your ERP.")
                     .foregroundStyle(Color.quiet)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 6)
 
-                fields.padding(.top, 28)
+                fields.padding(.top, 24)
 
                 if let message = problem ?? session.farewell {
                     Text(message)
                         .foregroundStyle(Color.bad)
                         .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 16)
                         .transition(.opacity)
                 }
 
-                VStack(spacing: 10) {
+                VStack(spacing: 8) {
                     Button(action: signIn) {
                         HStack(spacing: 10) {
                             if signingIn != nil { ProgressView().tint(Color.paper) }
-                            Text(signingIn == nil ? "Sign in" : "Signing in").foregroundStyle(isFilledIn ? Color.paper : Color.quiet)
+                            Text(signingIn == nil ? "Sign in" : "Signing in")
                         }
-                        .frame(maxWidth: .infinity)
                     }
                     .mainAction()
                     .disabled(!isFilledIn)
                     .allowsHitTesting(signingIn == nil)
-                    Button { session.trySampleData() } label: { Text("Try with sample data").frame(maxWidth: .infinity) }
+                    Button("Try with sample data") { session.trySampleData() }
                         .sideAction()
                         .disabled(signingIn != nil)
                 }
@@ -57,6 +67,7 @@ struct SignInView: View {
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         .animation(.settle, value: problem)
+        .animation(.travel, value: field == nil)
         .animation(.settle, value: signingIn != nil)
         .onAppear {
             address = session.lastAddress
@@ -66,8 +77,8 @@ struct SignInView: View {
     }
 
     private var fields: some View {
-        VStack(spacing: 0) {
-            row("ERP address") {
+        VStack(spacing: 12) {
+            row("ERP address", .address) {
                 TextField("ERP address", text: $address, prompt: Text(verbatim: "erp.example.com"))
                     .textContentType(.URL)
                     .keyboardType(.URL)
@@ -75,8 +86,7 @@ struct SignInView: View {
                     .focused($field, equals: .address)
                     .onSubmit { field = .username }
             }
-            Rectangle().fill(Color.rule).frame(height: 1).padding(.leading, 18)
-            row("User name") {
+            row("User name", .username) {
                 TextField("User name", text: $username, prompt: Text("Name or email"))
                     .textContentType(.username)
                     .keyboardType(.emailAddress)
@@ -84,8 +94,7 @@ struct SignInView: View {
                     .focused($field, equals: .username)
                     .onSubmit { field = .password }
             }
-            Rectangle().fill(Color.rule).frame(height: 1).padding(.leading, 18)
-            row("Password") {
+            row("Password", .password) {
                 SecureField("Password", text: $password, prompt: Text("Your ERP password"))
                     .textContentType(.password)
                     .submitLabel(.go)
@@ -96,16 +105,20 @@ struct SignInView: View {
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .disabled(signingIn != nil)
-        .background(Color.sheet, in: .rect(cornerRadius: 20))
     }
 
-    private func row(_ name: String, @ViewBuilder field: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(name).font(.footnote).foregroundStyle(Color.quiet).accessibilityHidden(true)
-            field().foregroundStyle(Color.ink)
+    private func row(_ name: String, _ kind: Field, @ViewBuilder input: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(name).font(.footnote).foregroundStyle(Color.quiet).padding(.leading, 20).accessibilityHidden(true)
+            input()
+                .foregroundStyle(Color.ink)
+                .padding(.horizontal, 20)
+                .frame(minHeight: 54)
+                .background(Color.sheet, in: .capsule)
+                .overlay { Capsule().strokeBorder(Color.sky, lineWidth: field == kind ? 2 : 0) }
+                .contentShape(.capsule)
+                .onTapGesture { field = kind }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
     }
 
     /// Checked here first, so a refusal from Tessera is always about the login itself.

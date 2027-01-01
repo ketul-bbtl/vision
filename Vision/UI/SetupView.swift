@@ -27,7 +27,7 @@ struct SetupView: View {
                         }
                     }
                     .padding(.vertical, 4)
-                    .listRowBackground(Color.sheet.opacity(0.72))
+                    .listRowBackground(Color.sheet)
                     .accessibilityElement(children: .combine)
                 }
             }
@@ -37,5 +37,6 @@ struct SetupView: View {
             .toolbar { Button("Done") { dismiss() }.tint(Color.ink) }
         }
         .presentationDetents([.large])
+        .presentationBackground(Color.paper)
     }
 }

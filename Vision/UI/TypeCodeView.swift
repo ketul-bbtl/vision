@@ -39,7 +39,8 @@ struct TypeCodeView: View {
                         .focused($isTyping)
                         .onSubmit(lookUp)
                     Button("Look up", action: lookUp)
-                        .foregroundStyle(Color.ink)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color.sky)
                         .disabled(!code.canBeLookedUp)
                 } footer: {
                     Text(kind == .barcode ? "Type all the digits under the bars." : "Type it exactly as printed, with the dashes or slashes.")

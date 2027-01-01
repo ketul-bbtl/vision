@@ -28,9 +28,11 @@ final class GlassesConnection {
     private(set) var problem: String?
     private(set) var name = "Glasses"
     /// What the wearer asked for. The link to the glasses stays open while the camera is off.
-    private(set) var isCameraOn = true
+    private(set) var isCameraOn = false
     /// False from the moment the camera is switched off until a new picture is on its way.
-    private(set) var hasPicture = true
+    private(set) var hasPicture = false
+    /// Why the phone's camera could not be switched on. The conversation goes on without it.
+    private(set) var cameraProblem: String?
 
     @ObservationIgnored private let onFrame: @Sendable (CMSampleBuffer) -> Void
     @ObservationIgnored private var connectTask: Task<Void, Never>?
@@ -54,10 +56,14 @@ final class GlassesConnection {
 
     // MARK: - Connect and disconnect
 
-    /// `beforeCamera` runs once the glasses are linked, before any video flows.
-    func connect(to source: Source, beforeCamera: @escaping () async -> Void) {
+    /// `beforeCamera` runs once the glasses are linked, before any video flows. Without `withCamera` the
+    /// camera stays off until `setCamera` switches it on.
+    func connect(to source: Source, withCamera: Bool, beforeCamera: @escaping () async -> Void) {
         guard connectTask == nil, session == nil, phone == nil else { return }
         problem = nil
+        cameraProblem = nil
+        isCameraOn = withCamera
+        hasPicture = withCamera
         self.source = source
         connectTask = Task {
             do {
@@ -83,6 +89,7 @@ final class GlassesConnection {
     /// the session that is already open.
     func setCamera(on: Bool) {
         guard phase == .live || phase == .paused, on != isCameraOn else { return }
+        cameraProblem = nil
         if let phone {
             isCameraOn = on
             phase = .live
@@ -191,8 +198,10 @@ final class GlassesConnection {
 
         await beforeCamera()
         try Task.checkCancellation()
-        phase = .connecting("Starting the camera")
-        try await startCamera(in: session)
+        if isCameraOn {
+            phase = .connecting("Starting the camera")
+            try await startCamera(in: session)
+        }
         phase = .live
     }
 
@@ -216,7 +225,7 @@ final class GlassesConnection {
 
     private func openPhone(beforeCamera: () async -> Void) async throws {
         name = "iPhone camera"
-        phase = .connecting("Starting the camera")
+        phase = .connecting(isCameraOn ? "Starting the camera" : "Getting ready")
         await beforeCamera()
         try Task.checkCancellation()
         let picture = FirstPicture()
@@ -227,8 +236,10 @@ final class GlassesConnection {
             Task { @MainActor in self?.phoneChanged(event) }
         }
         self.phone = phone
-        try await phone.start()
-        try await wait(upTo: .seconds(10), else: "No picture from the camera. Try again.") { picture.hasArrived }
+        if isCameraOn {
+            try await phone.start()
+            try await wait(upTo: .seconds(10), else: "No picture from the camera. Try again.") { picture.hasArrived }
+        }
         phase = .live
     }
 
@@ -244,7 +255,8 @@ final class GlassesConnection {
             } catch is CancellationError {
                 // Switched off again, or the session ended.
             } catch {
-                fail(error.localizedDescription)
+                isCameraOn = false
+                cameraProblem = error.localizedDescription
             }
         }
     }
@@ -364,8 +376,9 @@ final class GlassesConnection {
         let old = session
         session = nil
         old?.stop()
-        isCameraOn = true
-        hasPicture = true
+        isCameraOn = false
+        hasPicture = false
+        cameraProblem = nil
         closing = nil
         phase = .idle
     }

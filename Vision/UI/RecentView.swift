@@ -31,7 +31,7 @@ struct RecentView: View {
                         .foregroundStyle(Color.quiet)
                     }
                 }
-                .listRowBackground(Color.sheet.opacity(0.72))
+                .listRowBackground(Color.sheet)
             }
             // Left clear, so the sheet itself is glass on iOS 26.
             .scrollContentBackground(.hidden)
@@ -40,6 +40,7 @@ struct RecentView: View {
             .toolbar { Button("Done") { dismiss() }.tint(Color.ink) }
         }
         .presentationDetents([.medium, .large])
+        .presentationBackground(Color.paper)
     }
 
     private func title(of scan: Scan) -> String {

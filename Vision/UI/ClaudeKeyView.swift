@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Where Claude is turned on or off. It says what is sent, and to whom, before anything is.
 struct ClaudeKeyView: View {
+    /// Shown before the first conversation, when nobody has asked for it.
+    var isOffer = false
     @Environment(Session.self) private var session
     @Environment(\.dismiss) private var dismiss
     @State private var key = ""
@@ -43,7 +45,8 @@ struct ClaudeKeyView: View {
                                 if working != nil { ProgressView() }
                             }
                         }
-                        .foregroundStyle(Color.ink)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color.sky)
                         .disabled(!hasKey && key.trimmed.isEmpty || working != nil)
                     } footer: {
                         notes(hasKey
@@ -56,7 +59,7 @@ struct ClaudeKeyView: View {
             .scrollContentBackground(.hidden)
             .navigationTitle("Claude")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() }.tint(Color.ink) }
+            .toolbar { Button(isOffer && !session.isClaudeReady ? "Only scan for now" : "Done") { dismiss() }.tint(Color.ink) }
             .animation(.settle, value: session.isClaudeReady)
             .animation(.settle, value: problem)
         }
@@ -69,7 +72,7 @@ struct ClaudeKeyView: View {
     private var ending: String { session.user?.claudeKeyLast4.map { ", key ending in \($0)" } ?? "" }
 
     private func fact(_ icon: String, _ text: String) -> some View {
-        Label { Text(text).font(.subheadline).foregroundStyle(Color.ink) } icon: { Image(systemName: icon).foregroundStyle(Color.quiet) }
+        Label { Text(text).font(.subheadline).foregroundStyle(Color.ink) } icon: { Image(systemName: icon).foregroundStyle(Color.sky) }
             .padding(.vertical, 2)
     }
 

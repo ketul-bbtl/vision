@@ -53,7 +53,7 @@ final class AppModel {
         case travelling
     }
 
-    /// What the app is doing right now, as the centre of the control bar shows it.
+    /// What the app is doing right now, as the orb shows it.
     enum Activity {
         case looking
         /// A code is in view.
@@ -153,9 +153,11 @@ final class AppModel {
     /// The first sound of what it says now, and the last sound of what it said before.
     @ObservationIgnored private var beganAt: Date?
     @ObservationIgnored private var spokeAt = Date.distantPast
-    /// Remembered between sessions, so the microphone can open before the camera does.
+    /// Remembered between sessions, so the microphone can open before the camera does. Until someone has
+    /// chosen, the phone opens ready to talk. On the glasses an open microphone makes all sound call
+    /// quality, so there it waits to be asked for.
     @ObservationIgnored private var wantsMicrophone: Bool {
-        get { UserDefaults.standard.bool(forKey: "microphone") }
+        get { UserDefaults.standard.object(forKey: "microphone") as? Bool ?? (glasses.source == .phone) }
         set { UserDefaults.standard.set(newValue, forKey: "microphone") }
     }
     @ObservationIgnored private var captureTask: Task<Void, Never>?
@@ -197,11 +199,13 @@ final class AppModel {
         }
     }
 
+    /// The phone opens with the orb, and its camera is added when it is wanted. Someone who wears the
+    /// glasses has no hand free for that, so their camera is on from the start.
     func connect(to source: GlassesConnection.Source) {
         scanner.warmUp()
         speaker.warmUp()
         voice.warmUp()
-        glasses.connect(to: source) { [weak self] in
+        glasses.connect(to: source, withCamera: source == .glasses) { [weak self] in
             guard let self, wantsMicrophone else { return }
             guard !mustAskForLiveVoice else { return isAskingForLiveVoice = true }
             turnMicrophoneOn(holdingCamera: false)

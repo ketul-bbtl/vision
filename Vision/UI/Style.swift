@@ -2,15 +2,19 @@ import SwiftUI
 import UIKit
 
 extension Color {
-    static let paper = adaptive(light: 0xEEF1F2, dark: 0x0E1113)
-    static let sheet = adaptive(light: 0xFFFFFF, dark: 0x191D20)
-    static let ink = adaptive(light: 0x14181B, dark: 0xF1F3F4)
-    static let quiet = adaptive(light: 0x5A636A, dark: 0x9BA5AC)
-    static let rule = adaptive(light: 0xDCE1E4, dark: 0x2B3136)
+    static let paper = adaptive(light: 0xFFFFFF, dark: 0x0A1018)
+    /// Whatever lies on the paper: fields, buttons, cards and rows.
+    static let sheet = adaptive(light: 0xF3F6FA, dark: 0x17212D)
+    static let ink = adaptive(light: 0x0C1A2B, dark: 0xF2F6FB)
+    static let quiet = adaptive(light: 0x566476, dark: 0x9FB0C3)
+    static let rule = adaptive(light: 0xE3E9F0, dark: 0x283442)
+    /// The blue of the orb, for what is switched on and for small things to tap.
+    static let sky = adaptive(light: 0x0A5BE0, dark: 0x6BB0FF)
+    static let paleSky = adaptive(light: 0xDFF0FF, dark: 0x143052)
 
     /// The highlighter. It only ever marks text the glasses have read.
     static let marker = Color(hex: 0xFFE14A)
-    static let onMarker = Color(hex: 0x14181B)
+    static let onMarker = Color(hex: 0x0C1A2B)
 
     // Meaning only, never decoration.
     static let good = adaptive(light: 0x1B7347, dark: 0x62C893)
@@ -29,6 +33,8 @@ extension Color {
 extension Animation {
     /// Things that move from one place to another.
     static let travel = Animation.spring(response: 0.44, dampingFraction: 0.86)
+    /// The orb on its way between the middle of the screen and the bar. It arrives with a little swing.
+    static let orb = Animation.spring(response: 0.6, dampingFraction: 0.74)
     /// Things that appear or change where they are.
     static let settle = Animation.spring(response: 0.28, dampingFraction: 0.92)
 }
@@ -39,53 +45,84 @@ struct MarkedCode: View {
 
     var body: some View {
         Text(text)
-            .font(.subheadline.weight(.medium).monospacedDigit())
+            .font(.subheadline.weight(.semibold).monospacedDigit())
             .foregroundStyle(Color.onMarker)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(Color.marker, in: .rect(cornerRadius: 3))
+            .background(Color.marker, in: .rect(cornerRadius: 4))
     }
 }
 
-// MARK: - Liquid Glass
+// MARK: - Buttons
 
-/// Glass is for controls that float above content. Records stay on solid surfaces, so
-/// figures are never read through a blur. Before iOS 26 these fall back to a material.
 extension View {
-    @ViewBuilder func glass(in shape: some Shape = .capsule, interactive: Bool = false) -> some View {
-        if #available(iOS 26, *) {
-            glassEffect(.regular.interactive(interactive), in: shape)
-        } else {
-            background(.regularMaterial, in: shape)
-        }
-    }
-
     /// The one main action on a screen.
-    @ViewBuilder func mainAction() -> some View {
-        let sized = font(.headline).controlSize(.extraLarge).buttonBorderShape(.capsule).tint(Color.ink)
-        if #available(iOS 26, *) {
-            sized.buttonStyle(.glassProminent)
-        } else {
-            sized.buttonStyle(.borderedProminent)
+    func mainAction() -> some View { buttonStyle(Pill(isMain: true)) }
+
+    func sideAction() -> some View { buttonStyle(Pill(isMain: false)) }
+}
+
+private struct Pill: ButtonStyle {
+    let isMain: Bool
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(isMain ? .headline : .body.weight(.semibold))
+            .foregroundStyle(isMain ? (isEnabled ? Color.paper : .quiet) : .sky)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, minHeight: isMain ? 56 : 44)
+            .background(isMain ? (isEnabled ? Color.ink : .sheet) : .clear, in: .capsule)
+            .contentShape(.capsule)
+            .pressed(configuration.isPressed)
+    }
+}
+
+/// A round button with only an icon.
+struct RoundButton: View {
+    enum Tone { case plain, sky, ink }
+
+    let name: String
+    let icon: String
+    var tone = Tone.plain
+    var size: CGFloat = 56
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.title3.weight(.medium))
+                // The bar keeps its shape with the largest text sizes.
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(tone == .plain ? Color.ink : .paper)
+                .frame(width: size, height: size)
+                .background(background, in: .circle)
+                .contentShape(.circle)
         }
+        .buttonStyle(Pressable())
+        .accessibilityLabel(name)
     }
 
-    @ViewBuilder func sideAction() -> some View {
-        let sized = font(.body.weight(.medium)).controlSize(.extraLarge).buttonBorderShape(.capsule).tint(Color.ink)
-        if #available(iOS 26, *) {
-            sized.buttonStyle(.glass)
-        } else {
-            sized.buttonStyle(.bordered).background(.regularMaterial, in: .capsule)
+    private var background: Color {
+        switch tone {
+        case .plain: .sheet
+        case .sky: .sky
+        case .ink: .ink
         }
     }
+}
 
-    /// Dark in both appearances, so light drawn on it glows.
-    @ViewBuilder func darkGlass() -> some View {
-        if #available(iOS 26, *) {
-            glassEffect(.regular.tint(Color(hex: 0x05080A).opacity(0.94)).interactive(), in: .capsule)
-        } else {
-            background(Color(hex: 0x05080A).opacity(0.94), in: .capsule)
-        }
+/// Looks like its label, and gives a little when it is pressed.
+struct Pressable: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.pressed(configuration.isPressed)
+    }
+}
+
+private extension View {
+    func pressed(_ isPressed: Bool) -> some View {
+        scaleEffect(isPressed ? 0.96 : 1).opacity(isPressed ? 0.8 : 1).animation(.settle, value: isPressed)
     }
 }
 

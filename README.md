@@ -21,7 +21,7 @@ left out of release builds). `-signed-in` and `-with-key` are optional:
 
     xcrun simctl launch booted in.brainbean.vision -pretend-tessera -signed-in -with-key
 
-**Use phone camera** is in every build, release included. It needs a real iPhone, because the simulator has
+**This iPhone** is in every build, release included. Its camera needs a real iPhone, because the simulator has
 no camera, and an Xcode signed in to the Apple team set under *Signing & Capabilities*.
 
 ## Outside code
@@ -68,21 +68,31 @@ Invoice numbers are found with the pattern the ERP gives at sign-in (`InvoicePat
 
 A sign-in lasts 30 days. When Tessera no longer accepts it, the app goes back to the sign-in screen and says why.
 
-## The control bar
+## The conversation screen
 
-The camera screen (`UI/LiveView.swift`) has one bar: say again, camera, the live code, microphone, cancel.
-Recent scans, typing a code, spoken answers, the voice and Claude are behind the three dots at the top right.
+The orb is the home screen (`UI/LiveView.swift`), and what is said stands under it. The bar has four buttons: camera, type a
+code, microphone and close. Voice and account are at the top left, recent scans at the top right.
 
-- **Camera** stops and starts the stream on the glasses. The connection stays open.
-- **Live code** (`UI/LiveCode.swift`) is drawn from `AppModel.activity`: a turning ring while looking, a
-  barcode when a code is in view, a beam during the lookup, and the voice while an answer is spoken.
-  Tapping it stops the voice or says the answer again.
+- **Camera** opens out of the orb, which moves down into the bar. Switched off, the picture closes into the orb and the result
+  stays. The phone starts without its camera and with the microphone on, until someone chooses otherwise. The glasses start with
+  their camera on, because the wearer has no hand free, and the connection stays open while it is off.
+- **The orb** is drawn from `AppModel.activity`. Tapping it stops the voice or an open question, turns the microphone on, or says
+  the answer again.
 - **Microphone** stays on until it is tapped again, so one question can follow another. The choice is
   remembered for the next connection.
-- **Cancel** stops an open question first, then closes the result, then ends the session.
+- **Close** stops an open question first, then closes the result, then the phone's camera, then ends the session.
 
-The result can be pulled down to its title and back up, or tapped on its handle or title. While it is down, new scans
-change the title and leave it down. `LiveView.pulling(in:)` decides whether a drag moves the sheet or scrolls its rows.
+A result is a short card (`UI/ResultCard.swift`). Tapping it opens everything the ERP has.
+
+| The orb | File |
+|---|---|
+| How it moves from one mood to another, tested in `OrbTests` | `UI/OrbMotion.swift` |
+| How it is drawn | `UI/Orb.swift` |
+
+While the ERP or Claude is asked, the orb comes apart into a turning ring of dots. It swells with each spoken word and with the
+wearer's voice, turns yellow over a code, red when the ERP has no answer, and grey while nobody can ask anything. With Reduce Motion
+it stands still and only changes colour and shape. The shaders are compiled when the app runs, so Xcode's separate Metal toolchain is
+not needed to build it. A mistake in them only shows then: debug builds stop with the reason, and release builds show a plain ball.
 
 ## How a question flows
 
@@ -154,7 +164,7 @@ This goes through everything except Apple's echo cancelling, which only a real i
 
 Where Tessera says so (`erp.voice`), the microphone can go live to **LiveKit** instead. Tessera's voice service, which runs there,
 filters out noise and other voices, understands the words, asks Claude and speaks the answer. The app asks the user once per
-sign-in, because their voice leaves the phone, and the choice is under **Voice** afterwards.
+sign-in, because their voice leaves the phone, and the choice is under **Voice and account** afterwards.
 
 | What | File |
 |---|---|
@@ -175,7 +185,7 @@ sign-in, because their voice leaves the phone, and the choice is under **Voice**
 
 ## The voice
 
-Answers are spoken by the iPhone's own voice, or by **Heart**, a natural voice people can download under **Voice**.
+Answers are spoken by the iPhone's own voice, or by **Heart**, a natural voice people can download under **Voice and account**.
 Heart is a voice of the open Kokoro-82M model (Apache 2.0). It is a computer voice and runs on the iPhone.
 
 | What | File |
@@ -200,7 +210,7 @@ has not been said yet:
 | iOS is short of memory, and less than 250 MB are free | The camera and the answers go first. | By itself, once 600 MB are free |
 | The app was closed while Heart was loading, twice in a row | That may have been Heart's fault, so it is not loaded any more. | When someone taps it |
 
-The page **Voice** says why the iPhone's voice spoke last. Heart makes one piece of an answer at a time. A long sentence is cut
+The page **Voice and account** says why the iPhone's voice spoke last. Heart makes one piece of an answer at a time. A long sentence is cut
 at a comma, and the first piece is as short as this iPhone needs to begin after about a second.
 
 Google's files do not run in the simulator of an Intel Mac. To try the page and the change of voices there, use a stand-in

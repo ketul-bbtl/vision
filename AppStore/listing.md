@@ -18,11 +18,11 @@ Sign in with your ERP address, user name and password. No login yet? Tap "Try wi
 New in this version: the app now reads your real ERP. Sign in with the same address, user name and password as in your ERP.
 
 Please try:
-1. Sign in. Then tap "Use phone camera" and point at a barcode or an invoice number.
+1. Sign in, tap "This iPhone", then the camera button, and point at a barcode or an invoice number.
 2. Check that the stock, price and amounts match your ERP.
-3. Label torn? Tap the three dots, then "Type a code".
+3. Label torn? Tap the keyboard button and type the code.
 4. Turn on the microphone and ask "How many are in stock?" or "How much do we have to pay?"
-5. Tap "Turn on Claude", read the page and add your Claude key. Then say "Hello, how are you?" and ask "When did we last buy this?" and "What is this?" Turn the microphone off when you are not asking, because Claude can also reply to people talking nearby.
+5. Turn on Claude when the app offers it, or later under "Voice and account". Read the page and add your Claude key. Then say "Hello, how are you?" and ask "When did we last buy this?" and "What is this?" Turn the microphone off when you are not asking, because Claude can also reply to people talking nearby.
 6. Ask something with a long answer, such as "What is today's sales?", and ask a second question while the app is speaking. It should be quiet at once and answer the new question. Say "stop" and it should only be quiet. Say "okay" and it should go on. Does it ever stop when nobody speaks?
 7. Say a long question slowly, with a short stop in the middle, such as "Tell me about the ... president of India". Ask "How's today's sales?" Is the text on the screen what you said?
 8. On Wi-Fi, tap "Natural voice" on the first screen and download Heart (295 MB). Listen to a few answers. Does it start quickly? Does it say names and amounts correctly? Does the iPhone voice ever speak instead? Then open "Voice" and tell us what it says under Heart, and which iPhone you have.
@@ -50,9 +50,9 @@ never in this file. Use a test ERP, not a real one.
 ```
 Sign-in: use the test account given in the sign-in fields above. ERP address: [test ERP address]. The account reads a test ERP with made-up records.
 
-No glasses are needed: tap "Use phone camera" after signing in.
+No glasses are needed: tap "This iPhone" after signing in, then the camera button.
 
-To see a record, show these on another screen or on paper, or use the three dots, then "Type a code":
+To see a record, show these on another screen or on paper, or tap the keyboard button and type the code:
 - Barcode [a barcode in the test ERP]
 - Invoice [an invoice number in the test ERP, printed as "Invoice No. ..."]
 

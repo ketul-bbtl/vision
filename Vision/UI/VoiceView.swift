@@ -11,6 +11,8 @@ struct VoiceView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var isConfirmingRemoval = false
+    @State private var isShowingClaude = false
+    @State private var isShowingAccount = false
 
     private var voice: VoiceChoice { model.voice }
 
@@ -30,10 +32,17 @@ struct VoiceView: View {
                 }
 
                 Section {
+                    Toggle("Speak answers", isOn: speaksAnswers).foregroundStyle(Color.ink).tint(Color.sky)
+                }
+                .listRowBackground(Color.sheet)
+
+                Section {
                     choice("Heart", detail: heartDetail, isChosen: voice.isHeartOn, action: voice.useHeart)
                         .disabled(voice.download != .here)
                     download
                     choice("iPhone voice", detail: "Always there, but sounds more like a machine", isChosen: !voice.isHeartOn, action: voice.useThePhonesVoice)
+                } header: {
+                    Text("Voice")
                 } footer: {
                     Text(footer).foregroundStyle(voice.problem == nil ? Color.quiet : Color.bad).contentTransition(.opacity)
                 }
@@ -53,9 +62,22 @@ struct VoiceView: View {
                         .tint(Color.ink)
                 }
                 .listRowBackground(Color.sheet)
+
+                Section {
+                    if let user = model.session.user {
+                        page("Claude", value: model.session.isClaudeReady ? "On" : "Off") { isShowingClaude = true }
+                        page("Account", value: user.name ?? user.username) { isShowingAccount = true }
+                    } else {
+                        page("Sample data", value: "Sign in") {
+                            dismiss()
+                            model.session.signOut()
+                        }
+                    }
+                }
+                .listRowBackground(Color.sheet)
             }
             .scrollContentBackground(.hidden)
-            .navigationTitle("Voice")
+            .navigationTitle("Voice and account")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() }.tint(Color.ink) }
             .animation(.settle, value: voice.download == .here)
@@ -69,6 +91,27 @@ struct VoiceView: View {
         .presentationDetents([.medium, .large])
         .presentationBackground(Color.paper)
         .onAppear(perform: voice.warmUp)
+        .sheet(isPresented: $isShowingClaude) { ClaudeKeyView() }
+        .sheet(isPresented: $isShowingAccount) { AccountView() }
+    }
+
+    private var speaksAnswers: Binding<Bool> {
+        Binding(get: { !model.isMuted }, set: { model.isMuted = !$0 })
+    }
+
+    private func page(_ name: String, value: String, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            LabeledContent(name) {
+                HStack(spacing: 8) {
+                    Text(value).lineLimit(1)
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                }
+                .foregroundStyle(Color.quiet)
+            }
+            .foregroundStyle(Color.ink)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 
     private var size: String { voice.file.size.formatted(.byteCount(style: .file)) }
@@ -145,7 +188,7 @@ struct VoiceView: View {
                 Spacer(minLength: 8)
                 Image(systemName: "checkmark")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.ink)
+                    .foregroundStyle(Color.sky)
                     .opacity(isChosen ? 1 : 0)
             }
             .contentShape(.rect)

@@ -1,84 +1,102 @@
 import SwiftUI
 
+/// The result in short, next to the orb or the camera. A tap opens everything the ERP has about it.
 struct ResultCard: View {
     let scan: Scan
-    let travel: Namespace.ID
-    /// 1 when the sheet is open, 0 when only its title shows.
-    let openness: CGFloat
-    let canScroll: Bool
-    @Binding var titleHeight: CGFloat
-    @Binding var isScrolledToTop: Bool
-
-    private static let buttonSpace: CGFloat = 112
+    let open: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 14) {
-                ScanPhoto(image: scan.photo)
-                    .matchedGeometryEffect(id: scan.id, in: travel)
-                    .frame(width: 68, height: 68)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(title)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(Color.ink)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.85)
-                        .contentTransition(.opacity)
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(scan.title)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(Color.ink)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        if scan.hasDetails { Image(systemName: "chevron.up").font(.body.weight(.semibold)).foregroundStyle(Color.quiet) }
+                    }
                     MarkedCode(text: scan.code.text)
                 }
-                Spacer(minLength: 0)
+                summary
             }
-            .padding(18)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { titleHeight = $0 }
-
-            ScrollView {
-                details
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 18)
-            }
-            // The last row can always be scrolled clear of the floating buttons.
-            .contentMargins(.bottom, Self.buttonSpace, for: .scrollContent)
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDisabled(!canScroll)
-            // Nothing shows through between the buttons once the sheet is down.
-            .opacity(min(max(openness * 5, 0), 1))
-            .accessibilityHidden(openness < 0.1)
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 1 } action: { _, isAtTop in isScrolledToTop = isAtTop }
-            .onAppear { isScrolledToTop = true }
-            // Rows fade out before they reach the buttons, so no line is half hidden by one.
-            .mask {
-                VStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 36)
-                    Color.clear.frame(height: Self.buttonSpace - 4)
-                }
-            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.sheet, in: .rect(cornerRadius: 34))
+            .contentShape(.rect(cornerRadius: 34))
         }
+        .buttonStyle(Pressable())
+        .disabled(!scan.hasDetails)
+        // It leaves room for the answer. The page with the details grows with the text as far as it is asked to.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .accessibilityHint(scan.hasDetails ? "Shows the details" : "")
         .animation(.settle, value: scan.outcome)
     }
 
-    private var title: String {
+    @ViewBuilder private var summary: some View {
         switch scan.outcome {
-        case .lookingUp: "Looking up"
-        case .found(.product(let product)): product.name ?? "Product without a name"
-        case .found(.invoice(let invoice)): invoice.supplier ?? "Invoice"
-        case .notFound: "Not in the ERP"
-        case .failed: "No answer from the ERP"
+        case .lookingUp: EmptyView()
+        case .found(.product(let product)):
+            ProductFigures(product: product)
+            let known = [product.rack.map { ("Rack", $0) }, product.onOrder.map { ("On order", Figures.quantity($0, product.unit)) }].compactMap(\.self)
+            if !known.isEmpty {
+                HStack(spacing: 24) {
+                    ForEach(known, id: \.0) { name, value in
+                        HStack(spacing: 5) {
+                            Text(name).foregroundStyle(Color.quiet)
+                            Text(value).fontWeight(.semibold).foregroundStyle(Color.ink)
+                        }
+                    }
+                }
+                .font(.subheadline)
+                .lineLimit(1)
+            }
+        case .found(.invoice(let invoice)): InvoiceFigures(invoice: invoice)
+        case .notFound, .failed: Text(scan.help ?? "").font(.subheadline).foregroundStyle(Color.quiet).multilineTextAlignment(.leading).lineLimit(4)
         }
+    }
+}
+
+/// Everything the ERP has about one result.
+struct ResultDetails: View {
+    let scan: Scan
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(spacing: 14) {
+                        ScanPhoto(image: scan.photo).frame(width: 68, height: 68)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(scan.title).font(.title3.weight(.bold)).foregroundStyle(Color.ink)
+                            MarkedCode(text: scan.code.text)
+                        }
+                    }
+                    details
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .navigationTitle("Details")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() }.tint(Color.ink) }
+            .animation(.settle, value: scan.outcome)
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(Color.paper)
     }
 
     @ViewBuilder private var details: some View {
         switch scan.outcome {
-        case .lookingUp:
-            Color.clear.frame(height: 1)
-        case .found(.product(let product)):
-            shared { ProductDetails(product: product) }.transition(.opacity)
-        case .found(.invoice(let invoice)):
-            shared { InvoiceDetails(invoice: invoice) }.transition(.opacity)
-        case .notFound:
-            Note(text: notFoundHelp).transition(.opacity)
-        case .failed(let reason):
-            Note(text: reason).transition(.opacity)
+        case .lookingUp: EmptyView()
+        case .found(.product(let product)): shared { ProductDetails(product: product) }
+        case .found(.invoice(let invoice)): shared { InvoiceDetails(invoice: invoice) }
+        case .notFound, .failed: Note(text: scan.help ?? "")
         }
     }
 
@@ -94,11 +112,78 @@ struct ResultCard: View {
             details()
         }
     }
+}
 
-    private var notFoundHelp: String {
-        switch scan.code {
-        case .barcode: "The barcode was read, but no product uses it. Add it to the product in the ERP, then scan again."
-        case .invoice: "The number was read, but there is no such invoice. Check it against the paper."
+private extension Scan {
+    var title: String {
+        switch outcome {
+        case .lookingUp: "Looking up"
+        case .found(.product(let product)): product.name ?? "Product without a name"
+        case .found(.invoice(let invoice)): invoice.supplier ?? "Invoice"
+        case .notFound: "Not in the ERP"
+        case .failed: "No answer from the ERP"
+        }
+    }
+
+    var hasDetails: Bool {
+        if case .found = outcome { true } else { false }
+    }
+
+    /// What to do when there is no record.
+    var help: String? {
+        switch (outcome, code) {
+        case (.notFound, .barcode): "The barcode was read, but no product uses it. Add it to the product in the ERP, then scan again."
+        case (.notFound, .invoice): "The number was read, but there is no such invoice. Check it against the paper."
+        case (.failed(let reason), _): reason
+        case (.lookingUp, _), (.found, _): nil
+        }
+    }
+}
+
+private struct ProductFigures: View {
+    let product: Product
+
+    var body: some View {
+        if product.stock != nil || product.price != nil {
+            HStack(alignment: .top, spacing: 36) {
+                if let stock = product.stock {
+                    Figure(label: "In stock", value: Figures.quantity(stock), unit: product.unit, tone: stock < 10 ? .soon : .ink)
+                }
+                if let price = product.price {
+                    Figure(label: "Price", value: Figures.money(price, product.currency))
+                }
+            }
+        }
+    }
+}
+
+private struct InvoiceFigures: View {
+    let invoice: Invoice
+
+    private var standing: (text: String, tone: Color)? {
+        switch invoice.standing(on: .now) {
+        case .paid: ("Paid in full", .good)
+        case .due(0): ("Due today", .soon)
+        case .due(1): ("Due tomorrow", .soon)
+        case .due(let days): ("Due in \(days) days", days <= 7 ? .soon : .quiet)
+        case .overdue(1): ("1 day overdue", .bad)
+        case .overdue(let days): ("\(days) days overdue", .bad)
+        case .unpaid, nil: nil
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let balance = invoice.balance, balance > 0 {
+                Figure(label: "To pay", value: Figures.money(balance, invoice.currency))
+            } else if let total = invoice.total {
+                Figure(label: "Total", value: Figures.money(total, invoice.currency))
+            }
+            if let standing {
+                Text(standing.text)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(standing.tone)
+            }
         }
     }
 }
@@ -117,18 +202,7 @@ private struct ProductDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if product.stock != nil || product.price != nil {
-                HStack(alignment: .top) {
-                    if let stock = product.stock {
-                        Figure(label: "In stock", value: Figures.quantity(stock), unit: product.unit, tone: stock < 10 ? .soon : .ink)
-                        Spacer()
-                    }
-                    if let price = product.price {
-                        Figure(label: "Price", value: Figures.money(price, product.currency))
-                        Spacer()
-                    }
-                }
-            }
+            ProductFigures(product: product)
             Rows {
                 Row("Rack", product.rack)
                 Row("On order", product.onOrder.map { Figures.quantity($0, product.unit) })
@@ -144,32 +218,9 @@ private struct ProductDetails: View {
 private struct InvoiceDetails: View {
     let invoice: Invoice
 
-    private var standing: (text: String, tone: Color)? {
-        switch invoice.standing(on: .now) {
-        case .paid: ("Paid in full", .good)
-        case .due(0): ("Due today", .soon)
-        case .due(1): ("Due tomorrow", .soon)
-        case .due(let days): ("Due in \(days) days", days <= 7 ? .soon : .quiet)
-        case .overdue(1): ("1 day overdue", .bad)
-        case .overdue(let days): ("\(days) days overdue", .bad)
-        case .unpaid, nil: nil
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 2) {
-                if let balance = invoice.balance, balance > 0 {
-                    Figure(label: "To pay", value: Figures.money(balance, invoice.currency))
-                } else if let total = invoice.total {
-                    Figure(label: "Total", value: Figures.money(total, invoice.currency))
-                }
-                if let standing {
-                    Text(standing.text)
-                        .font(.callout.weight(.semibold))
-                        .foregroundStyle(standing.tone)
-                }
-            }
+            InvoiceFigures(invoice: invoice)
             if !invoice.lines.isEmpty || invoice.tax != nil {
                 Rows {
                     ForEach(invoice.lines) { line in
@@ -204,7 +255,9 @@ private struct Figure: View {
                 .foregroundStyle(Color.quiet)
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Text(value)
-                    .font(.system(.largeTitle, weight: .semibold).width(.condensed))
+                    .font(.largeTitle.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .foregroundStyle(tone)
                 if let unit {
                     Text(unit).font(.callout).foregroundStyle(Color.quiet)
