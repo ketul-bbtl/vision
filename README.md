@@ -94,6 +94,9 @@ wearer's voice, turns yellow over a code, red when the ERP has no answer, and gr
 it stands still and only changes colour and shape. The shaders are compiled when the app runs, so Xcode's separate Metal toolchain is
 not needed to build it. A mistake in them only shows then: debug builds stop with the reason, and release builds show a plain ball.
 
+The app icon is the same orb, standing still. `Tools/MakeAppIcon.swift` draws it with the shaders in `UI/Orb.swift`, so run it again
+after changing them. The command is at the top of that file.
+
 ## How a question flows
 
 This is how the phone does it by itself. With LiveKit it is different, see **Live voice**.

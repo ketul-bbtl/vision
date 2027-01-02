@@ -115,7 +115,11 @@ private final class OrbPainter {
 
     private init(device: any MTLDevice) throws {
         guard let queue = device.makeCommandQueue() else { throw NoQueue() }
-        let library = try device.makeLibrary(source: Self.shaders, options: nil)
+        let options = MTLCompileOptions()
+        // Fast maths gives the same corner of a cloud another value from each side, and then hard lines
+        // cut through the ball.
+        options.mathMode = .safe
+        let library = try device.makeLibrary(source: Self.shaders, options: options)
         func pipeline(_ vertex: String, _ fragment: String) throws -> any MTLRenderPipelineState {
             let plan = MTLRenderPipelineDescriptor()
             plan.vertexFunction = library.makeFunction(name: vertex)
