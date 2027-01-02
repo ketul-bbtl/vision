@@ -21,12 +21,14 @@ extension Color {
     static let soon = adaptive(light: 0x8F5200, dark: 0xF0AE55)
     static let bad = adaptive(light: 0xB02A20, dark: 0xFF8B7F)
 
-    init(hex: UInt32) {
+    nonisolated init(hex: UInt32) {
         self.init(red: Double(hex >> 16 & 255) / 255, green: Double(hex >> 8 & 255) / 255, blue: Double(hex & 255) / 255)
     }
 
-    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
-        Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(Color(hex: dark)) : UIColor(Color(hex: light)) })
+    /// SwiftUI also asks for the colour away from the main thread, so this must not be tied to it. The app
+    /// would stop there.
+    private nonisolated static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(UIColor { @Sendable traits in traits.userInterfaceStyle == .dark ? UIColor(Color(hex: dark)) : UIColor(Color(hex: light)) })
     }
 }
 
