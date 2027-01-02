@@ -13,6 +13,7 @@ struct VoiceView: View {
     @State private var isConfirmingRemoval = false
     @State private var isShowingClaude = false
     @State private var isShowingAccount = false
+    @State private var isShowingSiri = false
 
     private var voice: VoiceChoice { model.voice }
 
@@ -66,6 +67,7 @@ struct VoiceView: View {
                 Section {
                     if let user = model.session.user {
                         page("Claude", value: model.session.isClaudeReady ? "On" : "Off") { isShowingClaude = true }
+                        page("Siri", value: "Hands free") { isShowingSiri = true }
                         page("Account", value: user.name ?? user.username) { isShowingAccount = true }
                     } else {
                         page("Sample data", value: "Sign in") {
@@ -93,6 +95,7 @@ struct VoiceView: View {
         .onAppear(perform: voice.warmUp)
         .sheet(isPresented: $isShowingClaude) { ClaudeKeyView() }
         .sheet(isPresented: $isShowingAccount) { AccountView() }
+        .sheet(isPresented: $isShowingSiri) { SiriView() }
     }
 
     private var speaksAnswers: Binding<Bool> {

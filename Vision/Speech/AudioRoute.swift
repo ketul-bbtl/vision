@@ -7,9 +7,18 @@ import Synchronization
 /// microphone, and call quality sound with the microphone. The second is only used while the
 /// wearer has the microphone on.
 nonisolated enum AudioRoute {
-    private static let isTalking = Mutex(false)
+    private struct State {
+        var isTalking = false
+        /// iOS turns the sound on and off during a phone call, see `PhoneCall`.
+        var isInCall = false
+        /// The microphone was opened during that call. iOS also takes the sound back after it.
+        var talksInCall = false
+    }
 
-    static var isOpenForTalk: Bool { isTalking.withLock { $0 } }
+    private static let state = Mutex(State())
+
+    static var isOpenForTalk: Bool { state.withLock { $0.isTalking } }
+    static var isInCall: Bool { state.withLock { $0.isInCall } }
 
     /// True when sound is going to Bluetooth, which here means the glasses.
     static var isOnBluetooth: Bool {
@@ -23,7 +32,7 @@ nonisolated enum AudioRoute {
     }
 
     static func prepareToSpeak() {
-        guard !isTalking.withLock({ $0 }) else { return }
+        guard !state.withLock({ $0.isTalking || $0.isInCall }) else { return }
         let audio = AVAudioSession.sharedInstance()
         try? audio.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
         try? audio.setActive(true)
@@ -31,10 +40,12 @@ nonisolated enum AudioRoute {
 
     static func openForTalk() throws {
         let audio = AVAudioSession.sharedInstance()
-        isTalking.withLock { $0 = true }
+        state.withLock {
+            $0.isTalking = true
+            $0.talksInCall = $0.isInCall
+        }
         do {
-            // The mode for calls: it takes the app's own voice and the noise out of the microphone.
-            try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
+            try setUpTalk()
             try audio.setActive(true)
             if let glasses = audio.availableInputs?.first(where: { $0.portType == .bluetoothHFP }) {
                 try audio.setPreferredInput(glasses)
@@ -44,6 +55,19 @@ nonisolated enum AudioRoute {
             throw error
         }
     }
+
+    /// The mode for calls: it takes the app's own voice and the noise out of the microphone.
+    private static func setUpTalk() throws {
+        try AVAudioSession.sharedInstance().setCategory(.playAndRecord, mode: .voiceChat, options: [.allowBluetoothHFP, .defaultToSpeaker])
+    }
+
+    /// Someone has answered. iOS turns the sound on a moment later.
+    static func beginCall() {
+        state.withLock { $0.isInCall = true }
+        try? setUpTalk()
+    }
+
+    static func endCall() { state.withLock { $0.isInCall = false } }
 
     /// True once the microphone in use is the one that was asked for.
     static var isTalkReady: Bool {
@@ -68,7 +92,11 @@ nonisolated enum AudioRoute {
     static func level(of decibels: Double, after last: Double) -> Double { max(min(max((decibels + 50) / 35, 0), 1), last * 0.8) }
 
     static func closeTalk() {
-        isTalking.withLock { $0 = false }
-        prepareToSpeak()
+        let wasInCall = state.withLock { state in
+            defer { (state.isTalking, state.talksInCall) = (false, false) }
+            return state.talksInCall
+        }
+        // Also when the call has just ended: nothing is left to say then, and the iPhone may be locked.
+        if !wasInCall { prepareToSpeak() }
     }
 }

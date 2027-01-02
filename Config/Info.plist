@@ -61,6 +61,16 @@
 		<string>bluetooth-central</string>
 		<string>bluetooth-peripheral</string>
 		<string>audio</string>
+		<string>voip</string>
+	</array>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>INAlternativeAppNames</key>
+	<array>
+		<dict>
+			<key>INAlternativeAppName</key>
+			<string>Lens</string>
+		</dict>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Brainbean Lens connects to your glasses over Bluetooth.</string>

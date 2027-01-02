@@ -237,6 +237,35 @@ the key to Tessera, which checks it and keeps it. The key is not kept on the iPh
   is sent again with the same id, so it is never asked or paid for twice.
 - The model and the instructions for Claude are set in Tessera.
 
+## Siri
+
+"Hey Siri, talk to Brainbean Lens" starts a conversation while the iPhone is locked in a pocket. This is a **test version**: it
+has not been tried on an iPhone yet.
+
+iOS does not let an app in the background turn the microphone on, or open on a locked iPhone. Answering a call does turn it on. So
+Lens rings like a phone call, the wearer answers on the glasses, and the conversation goes on as in the app. No phone number is
+involved, and nothing outside the iPhone makes it ring.
+
+| What | File |
+|---|---|
+| What Siri understands | `Siri/SiriCommands.swift` |
+| Ring, answer and hang up, and the only file that touches CallKit | `Siri/PhoneCall.swift` |
+| What has to be ready first, and the log of what happened | `Siri/HandsFree.swift` |
+| The Live Activity for listening without a call | `Siri/ListeningStatus.swift`, `Shared/`, `VisionStatus/` |
+| From the call to the conversation | `App/AppModel.swift`, "Siri" |
+| The page to try it, under **Voice and account** | `UI/SiriView.swift` |
+
+- "Start listening with Brainbean Lens" is an experiment. It tries to begin without ringing, and rings when iOS refuses.
+- The user has to be signed in, with Claude on and the microphone allowed. Otherwise Siri says what to do first.
+- It uses the phone mode without a camera. The sound goes through the glasses when they are connected over Bluetooth.
+- Whoever holds the iPhone can answer without unlocking it, and then ask about ERP data.
+- During a call iOS turns the sound on and off, not the app (`AudioRoute.beginCall`).
+- The target `VisionStatus` has a bundle ID of its own, `in.brainbean.vision.status`. Its version and build have to be the
+  same as the app's.
+
+To try it on an iPhone: first **Call me in 5 seconds** on the Siri page, then the same with the iPhone locked, then with Siri, and last
+with the iPhone in a pocket. **What happened** on that page says how far it got.
+
 ## Before using real glasses
 
 The app shows these steps too, under **Check the glasses setup** when a connection fails.
@@ -253,7 +282,7 @@ The app shows these steps too, under **Check the glasses setup** when a connecti
 Screenshots and all the text for App Store Connect are in `AppStore/`. To redo the screenshots, replace the plain
 captures in `AppStore/captures` and run the command at the top of `Tools/MakeStoreScreenshots.swift`.
 
-- Raise `CURRENT_PROJECT_VERSION` for every upload. Then *Product, Archive* and *Distribute App* in Xcode.
+- Raise `CURRENT_PROJECT_VERSION` for every upload, in the targets `Vision` and `VisionStatus`. Then *Product, Archive* and *Distribute App* in Xcode.
 - Release builds leave out `MWDATMockDevice` and the sample video (`EXCLUDED_SOURCE_FILE_NAMES`). The linker flag
   `-weak_framework MWDATMockDevice` lets the app start without that framework, so keep the two together.
 - Set `META_APP_ID` and `CLIENT_TOKEN` from the Meta Wearables Developer Center. Until then, people testing with

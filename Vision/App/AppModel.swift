@@ -3,6 +3,7 @@ import CoreImage
 import CoreMedia
 import Foundation
 import Observation
+import UIKit
 
 /// One thing the wearer looked at, and what the ERP said about it.
 struct Scan: Identifiable {
@@ -163,6 +164,13 @@ final class AppModel {
     @ObservationIgnored private var captureTask: Task<Void, Never>?
     @ObservationIgnored private var lastSighting = ContinuousClock.now
     @ObservationIgnored private let scanner: ScanEngine
+    /// Siri began this conversation, and nobody looks at the iPhone. It ends with the microphone.
+    private(set) var isHandsFree = false
+    /// The call that Siri asked for, see "Siri".
+    @ObservationIgnored private var phoneCall: PhoneCall?
+    @ObservationIgnored private var ringing: BackgroundTime?
+    @ObservationIgnored private var ringTask: Task<Void, Never>?
+    @ObservationIgnored private var greetTask: Task<Void, Never>?
     let glasses: GlassesConnection
 
     init(session: Session, voice: VoiceChoice = VoiceChoice()) {
@@ -197,17 +205,21 @@ final class AppModel {
             self?.endSession()
             self?.scans = []
         }
+        // Left over if the app was closed while it listened.
+        ListeningStatus.hide()
     }
 
     /// The phone opens with the orb, and its camera is added when it is wanted. Someone who wears the
     /// glasses has no hand free for that, so their camera is on from the start.
-    func connect(to source: GlassesConnection.Source) {
+    ///
+    /// `isForSiri` turns the microphone on without a question, because nobody looks at the iPhone.
+    func connect(to source: GlassesConnection.Source, isForSiri: Bool = false) {
         scanner.warmUp()
         speaker.warmUp()
         voice.warmUp()
         glasses.connect(to: source, withCamera: source == .glasses) { [weak self] in
-            guard let self, wantsMicrophone else { return }
-            guard !mustAskForLiveVoice else { return isAskingForLiveVoice = true }
+            guard let self, isForSiri || wantsMicrophone else { return }
+            guard isForSiri || !mustAskForLiveVoice else { return isAskingForLiveVoice = true }
             turnMicrophoneOn(holdingCamera: false)
             // The camera follows once the microphone has its sound. The voice service can take longer.
             while microphone != .off, microphone != .on, !isSoundOpen, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
@@ -245,6 +257,7 @@ final class AppModel {
         video.clear()
         closeMicrophone()
         speaker.stop()
+        if isHandsFree { endHandsFree() }
         captureTask?.cancel()
         notice = nil
         sighting = nil
@@ -252,8 +265,14 @@ final class AppModel {
         currentID = nil
         capture = .none
         // The next session starts a new conversation.
-        let erp = session.erp
-        Task { await erp.endConversation() }
+        let (erp, last) = (session.erp, hangUp)
+        // The iPhone may be locked, and nothing may stay open at LiveKit or Tessera.
+        let time = BackgroundTime("End the conversation")
+        Task {
+            await erp.endConversation()
+            await last?.value
+            time.end()
+        }
     }
 
     /// Back to the full view through the glasses.
@@ -318,7 +337,11 @@ final class AppModel {
 
     func toggleMicrophone() {
         wantsMicrophone = microphone == .off
-        guard wantsMicrophone else { return closeMicrophone() }
+        guard wantsMicrophone else {
+            closeMicrophone()
+            if isHandsFree { endHandsFree() }
+            return
+        }
         guard !mustAskForLiveVoice else { return isAskingForLiveVoice = true }
         turnMicrophoneOn()
     }
@@ -471,6 +494,10 @@ final class AppModel {
             answer(question)
         }
         if case .stopped(let reason) = event {
+            if isHandsFree {
+                SiriLog.note("The microphone stopped")
+                return endSession()
+            }
             closeMicrophone()
             show(notice: reason)
         }
@@ -803,6 +830,10 @@ final class AppModel {
             if turn == .listening { clearExchange(after: .seconds(4)) }
         case .ended(.closed) where talk.wasSilent():
             // Asked for again by hand, because a call is paid by the minute.
+            if isHandsFree {
+                SiriLog.note("Ended, because nobody spoke")
+                return endSession()
+            }
             closeMicrophone()
             show(notice: "Microphone is off, because nobody spoke. Tap it to talk again")
         case .ended:
@@ -819,6 +850,190 @@ final class AppModel {
             }
             begin()
         }
+    }
+
+    // MARK: - Siri
+
+    /// How long it rings. iOS lets the app run for about half a minute without a window.
+    private static let ringTime: Duration = .seconds(20)
+
+    /// Siri was asked for a conversation, and the iPhone may be locked. Returns once it rings.
+    func ring() async throws {
+        noteSiri("Asked to call")
+        try checkHandsFree()
+        let call = phoneCall ?? PhoneCall { [weak self] event in
+            Task { @MainActor in self?.handle(event) }
+        }
+        phoneCall = call
+        // Until it is answered nothing else keeps the app running.
+        let time = BackgroundTime("Ring")
+        do { try await call.ring() } catch {
+            time.end()
+            throw error
+        }
+        ringing = time
+        SiriLog.note("It rings")
+        ringTask?.cancel()
+        ringTask = Task {
+            try? await Task.sleep(for: Self.ringTime)
+            guard !Task.isCancelled, !call.isAnswered else { return }
+            SiriLog.note("Nobody answered")
+            call.finish(.unanswered)
+            stopRinging()
+        }
+    }
+
+    /// To try it without Siri, with time to lock the iPhone.
+    func ringSoon() async {
+        let time = BackgroundTime("Ring soon")
+        try? await Task.sleep(for: .seconds(5))
+        do { try await ring() } catch { SiriLog.note((error as? SiriProblem)?.text ?? error.localizedDescription) }
+        time.end()
+    }
+
+    private func stopRinging() {
+        ringTask?.cancel()
+        ringing?.end()
+        ringing = nil
+    }
+
+    private func handle(_ event: PhoneCall.Event) {
+        switch event {
+        case .answered:
+            SiriLog.note("Answered")
+            ringTask?.cancel()
+            // iOS sometimes does not tell that the sound is on. Then it is tried all the same.
+            ringTask = Task {
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                SiriLog.note("iOS did not turn the sound on. Trying anyway")
+                takeCall()
+            }
+        case .hasSound:
+            SiriLog.note("iOS turned the sound on")
+            takeCall()
+        case .ended:
+            SiriLog.note("Hung up")
+            stopRinging()
+            if isHandsFree { endSession() }
+        }
+    }
+
+    private func takeCall() {
+        guard let phoneCall, phoneCall.isAnswered, !isHandsFree else { return }
+        ringTask?.cancel()
+        // Signed out while it rang.
+        guard HandsFree.problem(for: session) == nil else {
+            phoneCall.finish(.failed)
+            return stopRinging()
+        }
+        isHandsFree = true
+        Task {
+            let isHeard = await converse()
+            if isHeard { greet() } else if isHandsFree { endSession() }
+            stopRinging()
+        }
+    }
+
+    /// The same without a call. iOS may not allow that while the iPhone is locked, and then it rings.
+    func listenWithoutRinging() async throws {
+        noteSiri("Asked to listen without a call")
+        try checkHandsFree()
+        let wasIdle = glasses.phase == .idle
+        do { try ListeningStatus.show() } catch { SiriLog.note("No Live Activity: \(Self.code(of: error))") }
+        isHandsFree = true
+        if await openSound(), await converse() {
+            SiriLog.note("It listens without a call")
+            return greet()
+        }
+        // Siri was asked to stop, or the wearer has.
+        guard isHandsFree else { return }
+        SiriLog.note("It cannot listen without a call")
+        if wasIdle { endSession() } else { endHandsFree() }
+        if AudioRoute.isOpenForTalk { AudioRoute.closeTalk() }
+        try await ring()
+    }
+
+    /// Siri still has the sound for a moment.
+    private func openSound() async -> Bool {
+        for attempt in 1...6 {
+            do {
+                try AudioRoute.openForTalk()
+                SiriLog.note("Sound is on, try \(attempt)")
+                return true
+            } catch {
+                SiriLog.note("No sound, try \(attempt): \(Self.code(of: error))")
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        return false
+    }
+
+    private func checkHandsFree() throws {
+        if let problem = HandsFree.problem(for: session) {
+            SiriLog.note("Not ready: \(problem)")
+            throw SiriProblem(problem)
+        }
+        if isHandsFree || microphone == .on { throw SiriProblem("Brainbean Lens is already listening.") }
+    }
+
+    /// Opens the microphone for someone who does not look at the iPhone. The phone mode without the camera
+    /// is there at once, and its sound goes through the glasses too when they are connected.
+    /// - Returns: True once sound comes in.
+    private func converse() async -> Bool {
+        // Nobody would hear the answers.
+        isMuted = false
+        isSoundOpen = false
+        if glasses.phase == .idle {
+            connect(to: .phone, isForSiri: true)
+        } else if microphone == .off {
+            turnMicrophoneOn()
+        }
+        let start = ContinuousClock.now
+        var hasBegun = false
+        while microphone != .on, !isSoundOpen {
+            if microphone != .off { hasBegun = true }
+            let patience: Duration = hasBegun ? .seconds(45) : .seconds(5)
+            guard isHandsFree, !(hasBegun && microphone == .off), ContinuousClock.now - start < patience else {
+                SiriLog.note("The microphone did not open. \(notice ?? glasses.problem ?? "")")
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        SiriLog.note("Microphone is open. On Bluetooth: \(AudioRoute.isOnBluetooth)")
+        return true
+    }
+
+    /// Says when to begin. LiveKit can need some seconds after the microphone is open.
+    private func greet() {
+        greetTask?.cancel()
+        greetTask = Task {
+            while microphone == .starting, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+            guard !Task.isCancelled, isHandsFree else { return }
+            guard microphone == .on else {
+                SiriLog.note("The microphone did not stay open. \(notice ?? "")")
+                return endSession()
+            }
+            SiriLog.note("Ready. With LiveKit: \(call != nil)")
+            say("Claude is listening.")
+        }
+    }
+
+    private func endHandsFree() {
+        isHandsFree = false
+        greetTask?.cancel()
+        phoneCall?.finish()
+        ListeningStatus.hide()
+    }
+
+    private func noteSiri(_ text: String) {
+        let app = UIApplication.shared
+        SiriLog.note("\(text). On screen: \(app.applicationState == .active). Locked: \(!app.isProtectedDataAvailable)")
+    }
+
+    private static func code(of error: any Error) -> String {
+        let error = error as NSError
+        return "\(error.domain) \(error.code)"
     }
 
     // MARK: - Scanning
